@@ -8,7 +8,7 @@ python -m uav_battery.demo --smoke        # writes model.joblib
 python -m uav_battery.serve               # http://127.0.0.1:8000, API docs at /docs
 ```
 
-Send the flight so far, one sample per second (at least 61 samples):
+Send the battery's age and the flight so far, one sample per second (at least 61 samples):
 
 ```python
 import requests
@@ -17,6 +17,7 @@ from uav_battery import missions
 log = missions.run_mission(seed=1, scenario="cold")
 reply = requests.post("http://127.0.0.1:8000/predict", json={
     "temp_c": log["temp_c"],
+    "cycles": log["cycles"],                   # how many times the battery has been charged
     "voltage": log["v"][:300].tolist(),
     "current": log["i"][:300].tolist(),
 })
@@ -45,12 +46,12 @@ client waits for its answer before sending the next request. Results from one 4-
 
 | Case | Requests per second | Median | 95th percentile | Failed first try | Failed after one retry |
 |---|---|---|---|---|---|
-| One at a time | 70 | 466 ms | 535 ms | 0 | 0 |
-| Batched | 179 | 180 ms | 230 ms | 0 | 0 |
-| Batched, replica killed | 164 | 192 ms | 269 ms | 17 | 0 |
+| One at a time | 123 | 264 ms | 298 ms | 0 | 0 |
+| Batched | 302 | 107 ms | 133 ms | 0 | 0 |
+| Batched, replica killed | 291 | 109 ms | 146 ms | 11 | 0 |
 
-Killing a replica with no warning cost 17 requests out of about 3,300, roughly what one replica holds
-at a time with 32 clients. Every one succeeded on a single retry, and Serve started a replacement. **Clients should retry**, which is safe because a prediction changes nothing.
+Killing a replica with no warning cost 11 requests out of about 5,800, no more than one replica
+holds at a time with 32 clients. Every one succeeded on a single retry, and Serve started a replacement. **Clients should retry**, which is safe because a prediction changes nothing.
 
 The clients run on the same 4 CPUs as the service, and 32 of them are always waiting, so most of
 the response time is queueing. Use these numbers to compare the cases, not as a capacity limit.

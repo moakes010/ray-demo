@@ -1,4 +1,4 @@
-{"run": "workers-4", "workers": 4, "worker_cpus": 4, "flights": 2400, "seconds": 46.42, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
-{"run": "workers-2", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 78.51, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
-{"run": "workers-1", "workers": 1, "worker_cpus": 1, "flights": 2400, "seconds": 142.11, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
-{"run": "recovery", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 89.57, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 1}
+{"run": "workers-4", "workers": 4, "worker_cpus": 4, "flights": 2400, "seconds": 30.93, "snapshots": 38400, "checksum": "3cd600b2b00c987a", "nodes_lost": 0}
+{"run": "workers-2", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 53.41, "snapshots": 38400, "checksum": "3cd600b2b00c987a", "nodes_lost": 0}
+{"run": "workers-1", "workers": 1, "worker_cpus": 1, "flights": 2400, "seconds": 97.43, "snapshots": 38400, "checksum": "3cd600b2b00c987a", "nodes_lost": 0}
+{"run": "recovery", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 63.13, "snapshots": 38400, "checksum": "3cd600b2b00c987a", "nodes_lost": 1}

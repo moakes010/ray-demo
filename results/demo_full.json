@@ -5,90 +5,119 @@
     "cpus": 4
   },
   "flights": 4000,
-  "best_config": {
-    "structure": "2rc",
-    "capacity_ah": 11.641919305591452,
-    "r0": 0.024714200426234047,
-    "r1": 0.009938553991747538,
-    "tau1": 29.6733800980149,
-    "r2": 0.027286579575335524,
-    "tau2": 780.6801788355973,
-    "temp_coeff": 0.008080372406067593,
-    "cold_capacity_loss": 0.011211820851305102
+  "circuit": {
+    "search_rmse_v": 0.12953325966201543,
+    "rmse_v": 0.09590847000281438,
+    "refine_steps": 9,
+    "fitted": {
+      "capacity_ah": 10.54710386119714,
+      "r0": 0.0188640088948127,
+      "r1": 0.008475545814063278,
+      "tau1": 19.401434874284636,
+      "r2": 0.018120364699860263,
+      "tau2": 829.8906677660725,
+      "temp_coeff": 0.019946565740696334,
+      "cold_capacity_loss": 0.00489035782419741,
+      "resistance_growth": 0.0007648992832752154,
+      "capacity_fade": 0.00039380967701620954
+    },
+    "play": {
+      "capacity_ah": 1.0707382913788575,
+      "r0": 1.1664269830652265,
+      "r1": 1.398959522491768,
+      "tau1": 1.9169009532849048,
+      "r2": 4.170098437784524,
+      "tau2": 4.273511906172116,
+      "temp_coeff": 1.1052291705264456,
+      "cold_capacity_loss": 1.5124607767393312,
+      "resistance_growth": 1.3043810770475486,
+      "capacity_fade": 1.213356942285325
+    },
+    "true": {
+      "capacity_ah": 10.0,
+      "r0": 0.018,
+      "r1": 0.008,
+      "tau1": 15.0,
+      "r2": 0.006,
+      "tau2": 250.0,
+      "temp_coeff": 0.02,
+      "cold_capacity_loss": 0.006,
+      "resistance_growth": 0.0008,
+      "capacity_fade": 0.0004
+    }
   },
-  "fit_rmse_v": 0.24652709368851797,
   "tuning": {
     "trials": 30,
-    "stopped_early": 20,
-    "folds_run": 82,
+    "stopped_early": 16,
+    "folds_run": 100,
     "cv_mae_s": {
-      "ml": 40.32573852290116,
-      "hybrid": 40.692372101885006
+      "ml": 40.37012829392331,
+      "hybrid": 40.0274464535364
     }
   },
   "timing_s": {
     "1. fleet sim": {
-      "serial_estimate": 34.65557760000138,
-      "ray": 10.619167689000008
+      "serial_estimate": 17.60236415999998,
+      "ray": 6.889302468000011
     },
     "2. circuit fit": {
-      "serial_estimate": 78.05631360001826,
-      "ray": 33.09707273999999
+      "serial_estimate": 79.97307808006553,
+      "ray": 32.031989337
     },
     "3. features": {
-      "serial_estimate": 68.02250191999974,
-      "ray": 31.58314216400001
+      "serial_estimate": 46.93476848000046,
+      "ray": 20.43842085899999
     },
     "4. model tuning": {
-      "serial_estimate": 184.54486381144585,
-      "ray": 130.93404386900002
+      "serial_estimate": 184.70928272019572,
+      "ray": 131.76237922700003
     },
     "5. stress test": {
-      "serial_estimate": 26.508223040000303,
-      "ray": 8.814477927999974
+      "serial_estimate": 19.338814079999338,
+      "ray": 5.743055577999996
     }
   },
   "stress_mae_s": {
     "nominal": {
       "y": 493.95000000000005,
-      "physics": 81.59362499999999,
-      "fleet/ml": 37.05953710197123,
-      "fleet/hybrid": 36.9080301735223,
-      "nominal-only/ml": 37.2734750870235,
-      "nominal-only/hybrid": 37.02016054955336
+      "physics": 73.02518750000002,
+      "fleet/ml": 37.50523030213023,
+      "fleet/hybrid": 37.0486542669012,
+      "nominal-only/ml": 38.1063901830599,
+      "nominal-only/hybrid": 37.744261421043184
     },
     "cold": {
       "y": 339.0,
-      "physics": 94.30837500000001,
-      "fleet/ml": 46.23903852471397,
-      "fleet/hybrid": 46.102120199017065,
-      "nominal-only/ml": 50.55889994354418,
-      "nominal-only/hybrid": 66.09760403420354
+      "physics": 79.97893750000001,
+      "fleet/ml": 46.45504570526383,
+      "fleet/hybrid": 46.289119142682594,
+      "nominal-only/ml": 54.23594448601632,
+      "nominal-only/hybrid": 50.61465858601125
     },
     "heavy": {
       "y": 283.75,
-      "physics": 70.77093750000002,
-      "fleet/ml": 34.42042253250234,
-      "fleet/hybrid": 35.41496206268188,
-      "nominal-only/ml": 132.12091971834238,
-      "nominal-only/hybrid": 70.18049506304439
+      "physics": 64.85887500000001,
+      "fleet/ml": 34.24304095870191,
+      "fleet/hybrid": 35.100563060893855,
+      "nominal-only/ml": 136.18747107468974,
+      "nominal-only/hybrid": 73.29501990826866
     },
     "aged": {
       "y": 402.0,
-      "physics": 182.99406249999996,
-      "fleet/ml": 39.95177625778978,
-      "fleet/hybrid": 40.484156728939496,
-      "nominal-only/ml": 57.28094564408033,
-      "nominal-only/hybrid": 91.34424552577163
+      "physics": 73.55950000000001,
+      "fleet/ml": 39.745200410948904,
+      "fleet/hybrid": 39.030963380525534,
+      "nominal-only/ml": 67.12237227437534,
+      "nominal-only/hybrid": 45.41426162418689
     },
     "worst": {
       "y": 158.25,
-      "physics": 62.41185897435897,
-      "fleet/ml": 39.42674582532437,
-      "fleet/hybrid": 38.54464650468633,
-      "nominal-only/ml": 112.29937474303686,
-      "nominal-only/hybrid": 121.28376431867103
+      "physics": 71.22679487179488,
+      "fleet/ml": 38.852421606857284,
+      "fleet/hybrid": 38.48693024890465,
+      "nominal-only/ml": 107.47880714243239,
+      "nominal-only/hybrid": 89.14667665841534
     }
   },
-  "total_s": 218.85806649299997
+  "total_s": 199.83530807999998
 }

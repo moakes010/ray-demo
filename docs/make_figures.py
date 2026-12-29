@@ -71,8 +71,8 @@ for j, (key, label, color) in enumerate(series):
 a.set_xticks(x, [labels[s] for s in table])
 a.grid(axis="x", visible=False)
 a.set_ylabel("average error, seconds")
-a.set_ylim(0, max(table[s]["physics"] for s in table) * 1.42)
-a.set_yticks(range(0, 201, 50))
+a.set_ylim(0, max(table[s][key] for s in table for key, _, _ in series) * 1.45)
+a.set_yticks(range(0, 151, 50))
 a.set_title("Error predicting flight time left")
 a.legend(frameon=False, loc="upper left", ncol=1, fontsize=9.5)
 
