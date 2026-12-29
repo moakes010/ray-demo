@@ -1,5 +1,7 @@
 # UAV battery endurance on Ray
 
+[![CI](https://github.com/moakes010/battery-ray-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/moakes010/battery-ray-demo/actions/workflows/ci.yml)
+
 A small, self-contained example of **Ray** (with sklearn and Optuna) on an autonomy
 problem: *how much flight time does this multirotor have left?*
 
@@ -168,6 +170,15 @@ Trained on the full simulated fleet, both models beat physics alone in every con
 on nominal flights only, pure ML is worse than physics on heavy and worst-case flights. The
 hybrid helps on heavy flights but not on aged or worst-case ones, so adding physics doesn't
 replace covering the envelope.
+
+## Continuous integration
+
+Every push runs the serial check, then both demos in smoke mode on a local Ray instance
+(`demo_cmu.py` uses synthetic cells). Timings appear in the run summary, and the plots and JSON
+are attached as artifacts. To run the full synthetic demo, start the workflow by hand from the
+Actions tab and tick the "full" option.
+
+CI uses one small machine, so it shows that the Ray code works, not how it scales.
 
 ## Files
 
