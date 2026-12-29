@@ -1,0 +1,35 @@
+# One queue with a fixed budget. Kueue admits a RayJob only when the whole job fits, so a
+# cluster never starts half-sized and then stalls.
+#
+# The CPU budget is sized for a 4-CPU CI machine. It fits the 4-worker job (2.2 CPUs for the
+# head and workers), but no two of the 1, 2 and 4-worker jobs together, so benchmark runs
+# can't slow each other down.
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata:
+  name: default-cpu
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata:
+  name: battery
+spec:
+  namespaceSelector: {}
+  queueingStrategy: BestEffortFIFO
+  resourceGroups:
+    - coveredResources: ["cpu", "memory"]
+      flavors:
+        - name: default-cpu
+          resources:
+            - name: cpu
+              nominalQuota: 2300m
+            - name: memory
+              nominalQuota: 12Gi
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata:
+  name: battery-queue
+  namespace: default
+spec:
+  clusterQueue: battery

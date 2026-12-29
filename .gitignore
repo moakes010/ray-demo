@@ -8,6 +8,7 @@ __pycache__/
 demo_results.*
 cmu_results.*
 cmu_cycle_table.csv
+k8s_results.jsonl
 
 # Datasets (download or generate locally)
 evtol_data/

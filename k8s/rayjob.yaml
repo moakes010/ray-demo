@@ -1,0 +1,62 @@
+# Template: fill in with `NAME=... WORKERS=... FLIGHTS=... envsubst < k8s/rayjob.yaml`.
+#
+# Requests and limits are small so that four workers fit on one CI machine. Capping each worker
+# at half a CPU gives them all the same speed and leaves the machine headroom, which keeps the
+# 1/2/4-worker comparison fair.
+# On a real cluster, raise the worker CPU and memory, and set num-cpus to match.
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: ${NAME}
+  labels:
+    kueue.x-k8s.io/queue-name: battery-queue
+spec:
+  entrypoint: python /app/scaling.py --address auto --workers ${WORKERS} --flights ${FLIGHTS}
+  # Kueue needs the cluster to go away with the job, or its quota would never be released.
+  shutdownAfterJobFinishes: true
+  ttlSecondsAfterFinished: 0
+  backoffLimit: 0
+  submitterPodTemplate:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: ray-job-submitter
+          image: ray-demo:ci
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 1Gi}
+  rayClusterSpec:
+    rayVersion: "2.61.0"
+    # Ray 2.61 turns token authentication on by default. KubeRay creates the token and shares
+    # it with every pod; without this the head pod refuses to start.
+    authOptions:
+      mode: token
+    headGroupSpec:
+      rayStartParams:
+        num-cpus: "0"              # keep tasks off the head, so losing a worker can't take it down
+      template:
+        spec:
+          containers:
+            - name: ray-head
+              image: ray-demo:ci
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests: {cpu: 600m, memory: 1536Mi}
+                limits: {cpu: "1", memory: 3Gi}
+    workerGroupSpecs:
+      - groupName: cpu
+        replicas: ${WORKERS}
+        minReplicas: ${WORKERS}
+        maxReplicas: ${WORKERS}
+        rayStartParams:
+          num-cpus: "1"
+        template:
+          spec:
+            containers:
+              - name: ray-worker
+                image: ray-demo:ci
+                imagePullPolicy: IfNotPresent
+                resources:
+                  requests: {cpu: 400m, memory: 1Gi}
+                  limits: {cpu: 500m, memory: 2Gi}

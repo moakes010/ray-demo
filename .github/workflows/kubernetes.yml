@@ -1,0 +1,35 @@
+name: Kubernetes
+
+on:
+  push:
+    paths: ["**.py", "k8s/**", "Dockerfile", "requirements.txt", ".github/workflows/kubernetes.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kuberay-kueue:
+    name: KubeRay + Kueue on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Scaling and recovery runs
+        run: ./k8s/run_kind.sh
+      - name: Results
+        run: |
+          { echo '```json'; cat k8s_results.jsonl; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get rayjobs,rayclusters,workloads.kueue.x-k8s.io,pods,jobs -A || true
+          kubectl describe rayjobs | tail -60 || true
+          kubectl describe pods | tail -120 || true
+          kubectl logs deploy/kuberay-operator --tail=40 || true
+          kubectl logs -n kueue-system deploy/kueue-controller-manager --tail=40 || true
+          for p in $(kubectl get pods -l ray.io/node-type=head -o name); do kubectl logs "$p" --tail=60; done || true
