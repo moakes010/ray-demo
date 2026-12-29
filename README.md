@@ -62,7 +62,7 @@ which gives every log a ground-truth "time to cutoff."
 | 2. Model identification | Fits the circuit parameters to flight logs. The model structure (one or two RC pairs) is itself a search choice | **Ray Tune + `OptunaSearch`** with a define-by-run space; **ASHA** scores each trial on blocks of flights and stops weak ones early; `tune.with_parameters` puts the logs in the object store once |
 | 3. Features | Builds remaining-time snapshots from every flight | Tasks receive **ObjectRefs from stage 1 directly**; data moves worker to worker, never through the driver. The identified model is shared once with `ray.put` |
 | 4. Predictors | Tunes gradient-boosting models (pure ML and physics-plus-ML hybrid) | sklearn `RandomizedSearchCV` unchanged, run on **Ray's joblib backend** (`register_ray()` then `parallel_backend("ray")`) |
-| 5. Stress test | Flies 1,000 fresh missions per condition and scores every predictor | Embarrassingly parallel Monte Carlo tasks |
+| 5. Stress test | Flies 1,000 fresh missions (200 per condition) and scores every predictor | Embarrassingly parallel Monte Carlo tasks |
 
 Each stage times a small serial run of the same function and extrapolates, so the
 chart shows serial-versus-Ray wall-clock per stage.
@@ -81,7 +81,7 @@ are extrapolated from a small serial run of the same function.
 | 5. Stress test | 26.1 | 9.0 | 2.9x |
 
 Stage 2 is much slower on Ray Tune than it would be serially. Scoring one candidate circuit on
-300 flights takes about 20 ms, while Tune spends about 2 s per trial on overhead. The stage shows how
+300 flights takes about 20 ms, but the Tune run averaged about 2 s of wall-clock time per trial, nearly all overhead. The stage shows how
 Tune, Optuna and ASHA fit together, but this objective is too cheap to benefit from them. Tune
 pays off when a single trial takes far longer than that overhead.
 
