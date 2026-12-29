@@ -1,0 +1,4 @@
+{"run": "workers-4", "workers": 4, "worker_cpus": 4, "flights": 2400, "seconds": 34.98, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
+{"run": "workers-2", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 54.41, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
+{"run": "workers-1", "workers": 1, "worker_cpus": 1, "flights": 2400, "seconds": 101.41, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 0}
+{"run": "recovery", "workers": 2, "worker_cpus": 2, "flights": 2400, "seconds": 77.96, "snapshots": 38400, "checksum": "2eaf1b0a816ed68a", "nodes_lost": 1}

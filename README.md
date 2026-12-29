@@ -13,9 +13,10 @@ computing: Ray for the work, KubeRay to run it on Kubernetes, and Kueue to queue
 
 - **Job queueing on Kubernetes.** Three Ray jobs are submitted at once, and Kueue admits each one
   only when its whole cluster fits the CPU budget. [How it works](docs/kubernetes.md)
-- **Scaling.** The same job takes 142 s on one worker and 46 s on four (3.1x).
-- **Recovery.** A worker is killed mid-run. The job finishes with an identical checksum, 11 s
-  later than an undisturbed run. CI repeats this on every code change.
+- **Scaling.** The same job runs about 3x faster on four workers than on one.
+- **Recovery.** A worker is killed mid-run. The job still finishes with an identical checksum, 11 s
+  later than an undisturbed run in one test and 24 s later in another. CI repeats this on every
+  code change.
 - **Matching the tool to the cost of the work.** The first version gave every trial of the battery
   fit its own Ray Tune worker and took 607 s. Sending batches of candidates to the data takes
   33 s and scores 13 times as many flights. [Why](docs/design.md#two-kinds-of-search)
@@ -36,12 +37,15 @@ Full demo: 4,000 simulated flights, 219 s in total on one 4-CPU GitHub machine w
 
 Kubernetes: 2,400 flights, with each worker capped at half a CPU.
 
-| Run | Time | Speedup | Checksum |
-|---|---|---|---|
-| 1 worker | 142 s | 1.0x | `2eaf1b0a816ed68a` |
-| 2 workers | 79 s | 1.8x | `2eaf1b0a816ed68a` |
-| 4 workers | 46 s | 3.1x | `2eaf1b0a816ed68a` |
-| 2 workers, one killed | 90 s | 1.6x | `2eaf1b0a816ed68a` |
+| Run | Time | Speedup | Repeat time | Repeat speedup |
+|---|---|---|---|---|
+| 1 worker | 142 s | 1.0x | 101 s | 1.0x |
+| 2 workers | 79 s | 1.8x | 54 s | 1.9x |
+| 4 workers | 46 s | 3.1x | 35 s | 2.9x |
+| 2 workers, one killed | 90 s | 1.6x | 78 s | 1.3x |
+
+All eight runs gave the same checksum, `2eaf1b0a816ed68a`. Times differ between the two sets because
+GitHub assigns a different machine each time. The chart shows the first set.
 
 The raw numbers are in [`results/`](results).
 
