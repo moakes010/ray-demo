@@ -4,7 +4,7 @@ UAV battery endurance, distributed with Ray.
 Each stage uses the Ray pattern that fits its cost:
 
   1. Fleet simulation      tasks; results stay in the object store
-  2. Model identification  Optuna ask/tell; candidate batches are sent to the data
+  2. Model identification  Optuna search, then least squares; both are sent to the data
   3. Feature extraction    tasks that take object refs directly (no driver round trip)
   4. Remaining-time models Ray Tune + OptunaSearch + ASHA, one worker process per trial
   5. Monte Carlo stress    tasks flying fresh missions per scenario
@@ -22,7 +22,6 @@ import argparse
 import dataclasses
 import json
 import time
-import warnings
 
 import numpy as np
 import optuna
@@ -37,9 +36,8 @@ from uav_battery import identify, missions, predict, tasks
 from uav_battery.battery import TRUE_PACK
 from uav_battery.model import EnduranceModel
 from uav_battery.plots import plot_fleet
-from uav_battery.raytools import banner, chunked, connect, search_in_place, wait_all
-
-warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
+from uav_battery.raytools import (banner, chunked, connect, search_in_place, sum_in_place,
+                                  wait_all)
 
 
 def one_core_seconds(fn, *args):
@@ -82,17 +80,25 @@ def stage_fit(fleet_refs, args, timing):
         identify.search_space,
         lambda configs, refs: tasks.score_circuits_task.remote(configs, *refs),
         fleet_refs, args.fit_trials, batch=args.fit_batch, seed=args.seed)
-    report(timing, "2. circuit fit", serial, time.perf_counter() - t0)
+    t_search = time.perf_counter() - t0
+    fitted, play, steps = identify.refine(study.best_params, lambda params: sum_in_place(
+        lambda refs: tasks.normal_equations_task.remote(params, *refs), fleet_refs))
+    t_ray = time.perf_counter() - t0
 
-    best = dict(study.best_params)
-    print(f"   best rmse {study.best_value:.3f} V; best config vs fleet nominal:")
-    for key in ["structure", "capacity_ah", "r0", "r1", "tau1", "r2", "tau2", "temp_coeff",
-                "cold_capacity_loss"]:
-        got = best.get(key, "-")
-        true = "2rc" if key == "structure" else getattr(TRUE_PACK, key)
-        fmt = (lambda x: f"{x:.4g}" if isinstance(x, float) else str(x))
-        print(f"     {key:19s} {fmt(got):>9s}   (true {fmt(true)})")
-    return identify.config_to_pack(best), best, study.best_value
+    # A refinement step replays every flight once per parameter, plus once for the base point.
+    serial += serial / args.fit_trials * (steps + 1) * (len(fitted) + 1)
+    report(timing, "2. circuit fit", serial, t_ray)
+    pack = identify.config_to_pack(fitted)
+    error, count = sum_in_place(
+        lambda refs: tasks.score_circuits_task.remote([fitted], *refs), fleet_refs)[0]
+    print(f"   search {t_search:.1f} s: rmse {study.best_value:.3f} V; "
+          f"{steps} refinement steps {t_ray - t_search:.1f} s: rmse {error / count:.3f} V")
+    print("   fitted value, the factor it could change by with a 1% worse fit, and the true value:")
+    for name, value in fitted.items():
+        print(f"     {name:19s} {value:9.4g}   x{play[name]:.2f}   (true {getattr(TRUE_PACK, name):.4g})")
+    return pack, {"search_rmse_v": study.best_value, "rmse_v": error / count, "refine_steps": steps,
+                  "fitted": fitted, "play": play,
+                  "true": {name: getattr(TRUE_PACK, name) for name in fitted}}
 
 
 def stage_features(pack, fleet_refs, args, timing):
@@ -251,7 +257,7 @@ def main():
     timing = {}
     t_start = time.perf_counter()
     fleet_refs = stage_fleet(args, timing)
-    pack, best_cfg, fit_rmse = stage_fit(fleet_refs, args, timing)
+    pack, circuit = stage_fit(fleet_refs, args, timing)
     X, y, phys, groups, scenarios = stage_features(pack, fleet_refs, args, timing)
     model_sets, curves, tuning = stage_models(X, y, phys, groups, scenarios, args, timing)
     table = stage_stress(pack, model_sets, args, timing)
@@ -269,7 +275,7 @@ def main():
 
     summary = {
         "cluster": cluster, "flights": args.flights,
-        "best_config": best_cfg, "fit_rmse_v": fit_rmse, "tuning": tuning,
+        "circuit": circuit, "tuning": tuning,
         "timing_s": {k: {"serial_estimate": s, "ray": r} for k, (s, r) in timing.items()},
         "stress_mae_s": table, "total_s": total_s,
     }

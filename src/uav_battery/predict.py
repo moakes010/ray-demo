@@ -20,24 +20,24 @@ from uav_battery.identify import replay
 
 FEATURES = [
     "v", "i", "p_mean", "p_60", "p_300", "soc_est", "elapsed_s",
-    "temp_c", "r_apparent", "v_resid_60", "ah_used",
+    "temp_c", "r_apparent", "v_resid_60", "ah_used", "cycles",
 ]
 MIN_FLIGHT_S = 150          # shorter logs are skipped for snapshots
 MIN_HISTORY_S = 60          # flight data needed before the first prediction
 HORIZON_S = 3600
 
 
-def physics_remaining_time(pack: PackParams, temp_c, soc, v1, v2, power_w, dt=1.0,
+def physics_remaining_time(pack: PackParams, temp_c, cycles, soc, v1, v2, power_w, dt=1.0,
                            horizon_s=HORIZON_S):
     """
     Vectorized closed-loop forward simulation at constant power; seconds to cutoff.
-    `temp_c` is one temperature for every row, or one per row.
+    `temp_c` and `cycles` are one value for every row, or one per row.
     """
     if np.ndim(temp_c):
-        q, r0, r1, _, r2, _ = np.array([pack.effective(t) for t in temp_c]).T
+        q, r0, r1, _, r2, _ = np.array([pack.effective(t, n) for t, n in zip(temp_c, cycles)]).T
         tau1, tau2 = pack.tau1, pack.tau2
     else:
-        q, r0, r1, tau1, r2, tau2 = pack.effective(temp_c)
+        q, r0, r1, tau1, r2, tau2 = pack.effective(temp_c, cycles)
     soc = np.array(soc, dtype=float)
     v1 = np.array(v1, dtype=float)
     v2 = np.array(v2, dtype=float)
@@ -71,14 +71,14 @@ def _trailing_mean(x, idx, window):
     return (c[idx] - c[lo]) / np.maximum(idx - lo, 1)
 
 
-def flight_features(pack: PackParams, v, i, temp_c, idx):
+def flight_features(pack: PackParams, v, i, temp_c, cycles, idx):
     """
     Model inputs at samples `idx` of one flight, using only data up to each sample.
     Returns X and the state the physics forecast starts from: (soc, v1, v2, mean power).
     Training and serving both go through here, so they can't drift apart.
     """
     v, i, idx = np.asarray(v, dtype=float), np.asarray(i, dtype=float), np.asarray(idx)
-    v_hat, soc, v1, v2 = replay(pack, i, temp_c)
+    v_hat, soc, v1, v2 = replay(pack, i, temp_c, cycles)
     p = v * i
     p_mean = _trailing_mean(p, idx, 10**9)
     soc_i = soc[idx]
@@ -94,6 +94,7 @@ def flight_features(pack: PackParams, v, i, temp_c, idx):
         (ocv_pack(soc_i) - v[idx]) / np.maximum(i[idx], 1.0),
         _trailing_mean(v - v_hat, idx, 60),
         np.cumsum(i)[idx] / 3600.0,
+        np.full(len(idx), cycles),
     ]).astype(np.float32)
     return X, (soc_i, v1[idx], v2[idx], p_mean)
 
@@ -110,9 +111,9 @@ def snapshots(pack: PackParams, log, n=16, rng=None, idx=None):
         rng = rng if rng is not None else np.random.default_rng(log["seed"])
         idx = np.sort(rng.integers(MIN_HISTORY_S, n_samples - 10, size=n))
     idx = np.asarray(idx)
-    X, state = flight_features(pack, log["v"], log["i"], log["temp_c"], idx)
+    X, state = flight_features(pack, log["v"], log["i"], log["temp_c"], log["cycles"], idx)
     y = log["cutoff_s"] - idx.astype(float)
-    return X, y, physics_remaining_time(pack, log["temp_c"], *state), idx
+    return X, y, physics_remaining_time(pack, log["temp_c"], log["cycles"], *state), idx
 
 
 def build_dataset(pack: PackParams, logs, n=16, seed=0):

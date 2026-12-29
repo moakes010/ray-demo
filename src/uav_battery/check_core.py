@@ -30,11 +30,15 @@ def main(n_fleet=200, n_fit=40, n_trials=200, n_eval=20, seed=0):
         rmse = np.mean([identify.voltage_rmse(pack, log) for log in fit_logs])
         if rmse < best[0]:
             best = (rmse, trial.params)
-    pack = identify.config_to_pack(best[1])
+    fitted, _, steps = identify.refine(
+        best[1], lambda params: identify.normal_equations(params, fit_logs))
+    pack = identify.config_to_pack(fitted)
+    refined_rmse = np.mean([identify.voltage_rmse(pack, log) for log in fit_logs])
     true_rmse = np.mean([identify.voltage_rmse(TRUE_PACK, log) for log in fit_logs])
     print(f"[2] random-search fit, {n_trials} trials      {time.perf_counter() - t0:6.1f} s   "
-          f"rmse {best[0]:.3f} V (nominal true pack: {true_rmse:.3f} V)")
-    print("    best:", {k: (round(v, 4) if isinstance(v, float) else v) for k, v in best[1].items()})
+          f"rmse {best[0]:.3f} V, {refined_rmse:.3f} V after {steps} refinement steps "
+          f"(true pack: {true_rmse:.3f} V)")
+    print("    fitted:", {k: float(f"{v:.3g}") for k, v in fitted.items()})
 
     t0 = time.perf_counter()
     X, y, phys, groups = predict.build_dataset(pack, fleet, n=16, seed=seed)

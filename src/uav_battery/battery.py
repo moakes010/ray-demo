@@ -47,11 +47,13 @@ class PackParams:
     tau2: float = 250.0
     temp_coeff: float = 0.020          # resistance grows ~exp(k * (25 - T))
     cold_capacity_loss: float = 0.006  # fractional capacity lost per degC below 25 C
+    resistance_growth: float = 0.0008  # fractional resistance gained per charge cycle
+    capacity_fade: float = 0.0004      # fractional capacity lost per charge cycle
 
     def effective(self, temp_c: float, cycles: float = 0.0):
         """(Q_ah, r0, r1, tau1, r2, tau2) at a given temperature and cycle age."""
-        r_scale = math.exp(self.temp_coeff * (25.0 - temp_c)) * (1.0 + 0.0008 * cycles)
-        q_scale = (1.0 - self.cold_capacity_loss * max(0.0, 25.0 - temp_c)) * (1.0 - 0.0004 * cycles)
+        r_scale = math.exp(self.temp_coeff * (25.0 - temp_c)) * (1.0 + self.resistance_growth * cycles)
+        q_scale = (1.0 - self.cold_capacity_loss * max(0.0, 25.0 - temp_c)) * (1.0 - self.capacity_fade * cycles)
         return (self.capacity_ah * q_scale, self.r0 * r_scale, self.r1 * r_scale,
                 self.tau1, self.r2 * r_scale, self.tau2)
 

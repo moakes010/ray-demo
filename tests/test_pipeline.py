@@ -1,3 +1,4 @@
+import dataclasses
 import pickle
 
 import numpy as np
@@ -38,6 +39,37 @@ def test_true_pack_scores_better_than_a_wrong_one(logs):
     assert score(TRUE_PACK) < score(wrong)
 
 
+def test_battery_age_explains_most_of_the_voltage_error(logs):
+    # The first version ignored recorded age, which biased every fitted value.
+    ignoring_age = [dict(log, cycles=0.0) for log in logs]
+    score = lambda logs: np.mean([identify.voltage_rmse(TRUE_PACK, log) for log in logs])
+    assert score(logs) < 0.5 * score(ignoring_age)
+
+
+def test_refinement_finds_the_same_answer_from_different_starts(logs):
+    true = dataclasses.asdict(TRUE_PACK)
+    results = []
+    for scale in (0.8, 1.25):
+        start = {k: v * scale for k, v in true.items()}
+        fitted, play, _ = identify.refine(start, lambda p: identify.normal_equations(p, logs))
+        results.append(fitted)
+        assert np.mean([identify.voltage_rmse(identify.config_to_pack(fitted), log)
+                        for log in logs]) < 0.12
+        # The data pins resistance down far better than the slow voltage lag.
+        assert play["r0"] < 1.2 < play["tau2"]
+    for name in ("capacity_ah", "r0", "resistance_growth", "capacity_fade"):
+        assert results[0][name] == pytest.approx(results[1][name], rel=0.03)
+        assert results[0][name] == pytest.approx(true[name], rel=0.25)
+
+
+def test_normal_equations_add_up_across_chunks(logs):
+    params = dataclasses.asdict(TRUE_PACK)
+    whole = identify.normal_equations(params, logs)
+    parts = zip(identify.normal_equations(params, logs[:20]), identify.normal_equations(params, logs[20:]))
+    for a, (b, c) in zip(whole, parts):
+        np.testing.assert_allclose(a, b + c, rtol=1e-9)
+
+
 @pytest.mark.parametrize("space", [identify.search_space, predict.search_space])
 def test_search_spaces_can_be_pickled(space):
     # Ray Tune pickles the searcher when it checkpoints. A closure here broke the first real run.
@@ -46,7 +78,7 @@ def test_search_spaces_can_be_pickled(space):
 
 def test_physics_forecast_matches_the_simulator():
     truth = simulate_power(TRUE_PACK, np.full(5400, 550.0), 25.0, substeps=10)["cutoff_s"]
-    forecast = predict.physics_remaining_time(TRUE_PACK, 25.0, [1.0], [0.0], [0.0], [550.0])[0]
+    forecast = predict.physics_remaining_time(TRUE_PACK, 25.0, 0, [1.0], [0.0], [0.0], [550.0])[0]
     assert forecast == pytest.approx(truth, abs=5)
 
 

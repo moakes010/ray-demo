@@ -8,7 +8,7 @@ from uav_battery.model import EnduranceModel
 
 
 def flight_so_far(log, seconds):
-    return {"temp_c": log["temp_c"], "voltage": log["v"][:seconds].tolist(),
+    return {"temp_c": log["temp_c"], "cycles": log["cycles"], "voltage": log["v"][:seconds].tolist(),
             "current": log["i"][:seconds].tolist()}
 
 

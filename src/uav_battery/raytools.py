@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import time
+import warnings
 
 import optuna
 import ray
+
+warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
 
 
 def wait_all(refs, label):
@@ -19,6 +22,18 @@ def wait_all(refs, label):
             print(f"      {label}: {done}/{n} tasks done  ({time.perf_counter() - t0:.1f} s)")
             mark += 0.25
     return time.perf_counter() - t0
+
+
+def split(data_refs):
+    """Deal the chunks out into two groups per CPU, one task each."""
+    n = min(len(data_refs), 2 * int(ray.cluster_resources().get("CPU", 1)))
+    return [data_refs[k::n] for k in range(n)]
+
+
+def sum_in_place(submit, data_refs):
+    """Run `submit(refs)` on every group of chunks and add up the results, part by part."""
+    parts = ray.get([submit(group) for group in split(data_refs)])
+    return [sum(part) for part in zip(*parts)]
 
 
 def search_in_place(space, submit, data_refs, n_trials, batch=20, seed=0):
@@ -38,8 +53,7 @@ def search_in_place(space, submit, data_refs, n_trials, batch=20, seed=0):
         seed=seed, multivariate=True, group=True, constant_liar=True,
         n_startup_trials=min(2 * batch, max(1, n_trials // 3))))
 
-    n_groups = min(len(data_refs), 2 * int(ray.cluster_resources().get("CPU", 1)))
-    groups = [data_refs[k::n_groups] for k in range(n_groups)]
+    groups = split(data_refs)
     done = 0
     while done < n_trials:
         trials = [study.ask() for _ in range(min(batch, n_trials - done))]

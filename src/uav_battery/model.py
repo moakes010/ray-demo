@@ -40,7 +40,8 @@ class EnduranceModel:
     def predict(self, flights):
         """
         Seconds of flight left for a batch of flights, each given as
-        {"temp_c", "voltage", "current"} with one sample per second up to now.
+        {"temp_c", "cycles", "voltage", "current"}: cycles is how many times the battery has
+        been charged, and voltage and current have one sample per second up to now.
 
         The physics forecast steps every flight forward together, so a batch costs little
         more than a single flight.
@@ -48,12 +49,12 @@ class EnduranceModel:
         X, states = [], []
         for f in flights:
             x, state = predict.flight_features(self.pack, f["voltage"], f["current"], f["temp_c"],
-                                               [len(f["voltage"]) - 1])
+                                               f["cycles"], [len(f["voltage"]) - 1])
             X.append(x)
             states.append(np.concatenate(state))
         X = np.concatenate(X)
         physics = predict.physics_remaining_time(
-            self.pack, [f["temp_c"] for f in flights], *np.array(states).T)
+            self.pack, [f["temp_c"] for f in flights], [f["cycles"] for f in flights], *np.array(states).T)
         seconds = predict.predict_all(self.models, X, physics)
         outside = (X < self.feature_low) | (X > self.feature_high)
         return [{"seconds_left": {name: float(values[k]) for name, values in seconds.items()},

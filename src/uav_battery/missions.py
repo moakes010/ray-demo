@@ -82,6 +82,8 @@ def run_mission(seed: int, scenario: str = "nominal", substeps: int = 5):
         tau2=TRUE_PACK.tau2,
         temp_coeff=TRUE_PACK.temp_coeff,
         cold_capacity_loss=TRUE_PACK.cold_capacity_loss,
+        resistance_growth=TRUE_PACK.resistance_growth,
+        capacity_fade=TRUE_PACK.capacity_fade,
     )
 
     power = power_profile(rng, payload)

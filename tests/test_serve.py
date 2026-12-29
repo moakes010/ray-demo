@@ -46,10 +46,11 @@ def test_concurrent_answers_match_the_model(service, flights):
     (dict(voltage=[24.0] * 10, current=[20.0] * 10), "at least 61"),
     (dict(current=[20.0] * 61), "same number of samples"),
     (dict(temp_c=900), "less than or equal to 60"),
+    (dict(cycles=None), "valid number"),
     (dict(voltage=[-1.0] * 100, current=[20.0] * 100), "greater than 0"),
 ])
 def test_bad_requests_get_a_clear_error(service, change, complaint):
-    good = {"temp_c": 20.0, "voltage": [24.0] * 100, "current": [20.0] * 100}
+    good = {"temp_c": 20.0, "cycles": 100, "voltage": [24.0] * 100, "current": [20.0] * 100}
     reply = post({**good, **change})
     assert reply.status_code == 422
     assert complaint in reply.text

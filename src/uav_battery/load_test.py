@@ -38,7 +38,7 @@ def sample_requests(n, seed=500_000):
     for k, scenario in zip(range(n), list(missions.SCENARIOS) * n):
         log = missions.run_mission(seed + k, scenario)
         t = int(rng.integers(61, len(log["v"])))
-        out.append({"temp_c": log["temp_c"], "voltage": log["v"][:t].tolist(),
+        out.append({"temp_c": log["temp_c"], "cycles": log["cycles"], "voltage": log["v"][:t].tolist(),
                     "current": log["i"][:t].tolist()})
     return out
 

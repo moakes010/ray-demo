@@ -32,6 +32,11 @@ def score_circuits(configs, *log_chunks):
     return out
 
 
+def normal_equations(params, *log_chunks):
+    """One refinement step's sums over the flight logs this task was sent to."""
+    return identify.normal_equations(params, [log for logs in log_chunks for log in logs])
+
+
 def featurize(pack, logs, n_snap, seed):
     X, y, phys, groups = predict.build_dataset(pack, logs, n_snap, seed)
     scenario_of = {log["seed"]: log["scenario"] for log in logs}
@@ -63,6 +68,7 @@ _task = ray.remote(num_cpus=1, max_retries=3)
 
 simulate_task = _task(simulate)
 score_circuits_task = _task(score_circuits)
+normal_equations_task = _task(normal_equations)
 featurize_task = _task(featurize)
 evaluate_task = _task(evaluate)
 endurance_task = _task(endurance)

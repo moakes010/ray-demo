@@ -5,7 +5,7 @@ Serve the trained model over HTTP with Ray Serve.
     python -m uav_battery.serve --model model.joblib
 
     curl -X POST localhost:8000/predict -H 'content-type: application/json' \\
-         -d '{"temp_c": 20, "voltage": [24.9, ...], "current": [31.2, ...]}'
+         -d '{"temp_c": 20, "cycles": 150, "voltage": [24.9, ...], "current": [31.2, ...]}'
 
 Voltage and current are the flight so far, one sample per second. API docs are at /docs.
 """
@@ -29,6 +29,8 @@ api = FastAPI(title="UAV battery endurance")
 class Flight(BaseModel):
     """One flight so far, sampled once per second."""
     temp_c: float = Field(ge=-40, le=60, allow_inf_nan=False)
+    cycles: float = Field(ge=0, le=2000, allow_inf_nan=False,
+                          description="How many times this battery has been charged")
     voltage: list[Volts] = Field(min_length=MIN_HISTORY_S + 1, max_length=MAX_HISTORY_S)
     current: list[Amps] = Field(min_length=MIN_HISTORY_S + 1, max_length=MAX_HISTORY_S)
 
@@ -57,7 +59,7 @@ class Prediction(BaseModel):
 class EnduranceService:
     def __init__(self, model: EnduranceModel):
         self.model = model
-        warm_up = {"temp_c": 20.0, "voltage": [24.0] * 120, "current": [25.0] * 120}
+        warm_up = {"temp_c": 20.0, "cycles": 0.0, "voltage": [24.0] * 120, "current": [25.0] * 120}
         self.model.predict([warm_up])       # so the first real request isn't slow
 
     def reconfigure(self, config: dict):
