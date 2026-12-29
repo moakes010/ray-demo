@@ -13,6 +13,7 @@ cmu_results.*
 cmu_cycle_table.csv
 serve_results.json
 k8s_results.jsonl
+gke_results.jsonl
 
 # Datasets (download or generate locally)
 evtol_data/

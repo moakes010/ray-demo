@@ -90,13 +90,14 @@ python -m uav_battery.demo_cmu --data evtol_data
 
 pytest
 ./k8s/run_kind.sh                     # Kubernetes runs; needs docker, kind, kubectl and helm
+./k8s/run_gke.sh                      # the same runs on separate Google Cloud VMs; prints the steps
 ```
 
 ## Limits
 
 - **One physical machine so far.** The Kubernetes workers are separate pods and Ray nodes, but they
-  share one 4-CPU host. Real network costs and larger clusters are untested. Serving has only run
-  outside Kubernetes.
+  share one 4-CPU host. Real network costs and larger clusters are untested. `k8s/run_gke.sh` is
+  there to test separate VMs, but has no results yet. Serving has only run outside Kubernetes.
 - **CPU only.** Nothing here uses a GPU.
 - **The real data covers single cells in a lab,** not whole packs in a flying aircraft.
 - **The simulated battery is illustrative.** Its parameters are plausible for a 6 kg multirotor, not
@@ -111,7 +112,7 @@ pytest
 | `src/uav_battery/tasks.py`, `raytools.py`, `scaling.py` | Ray tasks, the search that sends candidates to the data, and the scaling and recovery workload |
 | `src/uav_battery/battery.py`, `missions.py`, `identify.py`, `predict.py` | Physics, simulated flights, model fitting, predictors |
 | `src/uav_battery/cmu.py`, `cmu_synthetic.py` | Carnegie Mellon data: download, loading and fitting, and generated cells for tests |
-| `k8s/`, `Dockerfile` | Queue, job template and test script for Kubernetes |
+| `k8s/`, `Dockerfile` | Queue, job templates and test scripts for Kubernetes, on kind and GKE |
 | `tests/` | Unit tests, plus killed workers and replicas on real Ray |
 | [`docs/design.md`](docs/design.md) | The model, the Ray design choices, and full error tables |
 | [`docs/serving.md`](docs/serving.md) | The endpoint, batching, and load-test results |
