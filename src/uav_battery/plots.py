@@ -136,7 +136,7 @@ def plot_cmu(path, df, trial_mae, timing, table):
             a.plot(g["cycle"], y, color=fam_color[fam], lw=1.2, alpha=0.85,
                    label=None if fam in seen else fam)
             seen.add(fam)
-        a.set_xlabel("cycle")
+        a.set_xlabel("flight number")
         a.set_ylabel(label)
         a.set_title(title)
     ax[0, 0].legend(frameon=False, title="cell varies", fontsize=8, title_fontsize=8, loc="lower left")

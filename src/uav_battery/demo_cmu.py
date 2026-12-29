@@ -33,6 +33,9 @@ from uav_battery import cmu
 from uav_battery.plots import plot_cmu
 from uav_battery.raytools import banner, connect, search_in_place, wait_all
 
+PREDICTORS = {"physics": "physics", "ml": "ML", "hybrid": "hybrid",
+              "average": "baseline: average of other cells",
+              "previous": "baseline: this cell's previous flight"}
 SKIP_PENALTY_V = 1.0      # a config that cannot fit a cycle is charged this error for it
 
 
@@ -41,7 +44,9 @@ SKIP_PENALTY_V = 1.0      # a config that cannot fit a cycle is charged this err
 # ----------------------------------------------------------------------------
 
 def _load(path, every):
-    return cmu.load_missions(path, every=every)
+    """The flights, which stay in the object store, and a small summary for the driver."""
+    missions, rejected = cmu.load_missions(path, every=every)
+    return missions, (len(missions), rejected)
 
 
 def _score(configs, step, *cells):
@@ -60,13 +65,8 @@ def _rows(missions, start, stop, cfg):
     return cmu.rows_for(missions[start:stop], cfg)
 
 
-def _count(missions):
-    return len(missions)
-
-
 _task = ray.remote(num_cpus=1, max_retries=3)
-load_cell = _task(_load)
-count = _task(_count)
+load_cell = _task(_load).options(num_returns=2)
 score_cells = _task(_score)
 fit_rows = _task(_rows)
 
@@ -78,15 +78,24 @@ fit_rows = _task(_rows)
 def stage_load(paths, args, timing):
     banner(f"1. Load {len(paths)} cells")
     t0 = time.perf_counter()
-    first = _load(paths[0], args.every)
+    _load(paths[0], args.every)
     serial = (time.perf_counter() - t0) * len(paths)
-    refs = [load_cell.remote(p, args.every) for p in paths]
-    t_ray = wait_all(refs, "cells")
-    counts = ray.get([count.remote(r) for r in refs])
+    refs, info = zip(*[load_cell.remote(p, args.every) for p in paths])
+    t_ray = wait_all(info, "cells")
+    info = ray.get(list(info))
     timing["1. load"] = (serial, t_ray)
-    print(f"   {sum(counts)} mission cycles (first cell: {len(first)}); "
-          f"serial estimate {serial:.1f} s  ->  Ray {t_ray:.1f} s ({serial / t_ray:.1f}x)")
-    return refs, counts
+
+    counts = [n for n, _ in info]
+    rejected = {}
+    for _, reasons in info:
+        for reason, n in reasons.items():
+            rejected[reason] = rejected.get(reason, 0) + n
+    print(f"   {sum(counts)} flights; unusable: {rejected or 'none'}")
+    print(f"   serial estimate {serial:.1f} s  ->  Ray {t_ray:.1f} s ({serial / t_ray:.1f}x)")
+    empty = [cmu.cell_id(p) for p, n in zip(paths, counts) if n == 0]
+    if empty:
+        raise SystemExit(f"no usable flights in {', '.join(empty)}")
+    return list(refs), counts, rejected
 
 
 def stage_tune(cell_refs, args, timing):
@@ -147,24 +156,32 @@ def stage_models(df, args, timing):
     timing["4. sklearn"] = (None, t_ray)
     for name, p in pred.items():
         df[f"pred_{name}"] = p
-    y = df["v_min_landing"].to_numpy()
-    print(f"   {t_ray:.0f} s. Landing minimum-voltage MAE over all held-out cells:")
-    for name, p in pred.items():
-        print(f"     {name:8s} {np.mean(np.abs(p - y)) * 1000:6.1f} mV")
+    # Two baselines any model should be compared with. "average" ignores the cell entirely.
+    # "previous flight" needs this cell's own history, which the models don't get.
+    df = df.sort_values(["cell", "cycle"]).reset_index(drop=True)
+    totals = df.groupby("cell")["v_min_landing"].agg(["sum", "count"])
+    others = (totals["sum"].sum() - totals["sum"]) / (totals["count"].sum() - totals["count"])
+    df["pred_average"] = df["cell"].map(others)
+    df["pred_previous"] = df.groupby("cell")["v_min_landing"].shift(1)
+    print(f"   {t_ray:.0f} s. Error in the lowest landing voltage, on cells the models never saw:")
+    for name, label in PREDICTORS.items():
+        print(f"     {label:36s} {error_mv(df, name):6.1f} mV")
     return df
+
+
+def error_mv(df, name):
+    return float((df[f"pred_{name}"] - df["v_min_landing"]).abs().mean() * 1000)
 
 
 def report(df):
     banner("5. Error by test condition (held-out cells, mV)")
     rows = {}
+    print(f"   {'condition':17s}{'cells':>6s}{'flights':>8s}" + "".join(f"{n:>10s}" for n in PREDICTORS))
     for group, g in df.groupby("group"):
-        y = g["v_min_landing"].to_numpy()
-        rows[group] = {m: float(np.mean(np.abs(g[f"pred_{m}"] - y)) * 1000)
-                       for m in ["physics", "ml", "hybrid"]}
-        rows[group]["cells"] = int(g["cell"].nunique())
-    print(f"   {'condition':17s}{'cells':>6s}{'physics':>9s}{'ml':>8s}{'hybrid':>8s}")
-    for group, r in rows.items():
-        print(f"   {group:17s}{r['cells']:6d}{r['physics']:9.1f}{r['ml']:8.1f}{r['hybrid']:8.1f}")
+        rows[group] = {**{n: error_mv(g, n) for n in PREDICTORS},
+                       "cells": int(g["cell"].nunique()), "flights": len(g)}
+        print(f"   {group:17s}{rows[group]['cells']:6d}{len(g):8d}"
+              + "".join(f"{rows[group][n]:10.1f}" for n in PREDICTORS))
     return rows
 
 
@@ -204,7 +221,7 @@ def main():
 
     timing = {}
     t_start = time.perf_counter()
-    cell_refs, counts = stage_load(paths, args, timing)
+    cell_refs, counts, rejected = stage_load(paths, args, timing)
     cfg, trial_mae, best_mae = stage_tune(cell_refs, args, timing)
     df, skipped = stage_fit_all(cell_refs, counts, cfg, args, timing)
     df = stage_models(df, args, timing)
@@ -214,7 +231,8 @@ def main():
     df.to_csv("cmu_cycle_table.csv", index=False)
     with open("cmu_results.json", "w") as f:
         json.dump({"cluster": cluster, "cycles": len(df), "cycles_skipped": len(skipped),
-                   "best_config": cfg, "physics_tune_mae_v": best_mae, "mae_mv_by_condition": table,
+                   "flights_unusable": rejected,
+                   "best_config": cfg, "physics_tune_mae_v": best_mae, "mae_mv": {n: error_mv(df, n) for n in PREDICTORS}, "mae_mv_by_condition": table,
                    "timing_s": {k: {"serial_estimate": s, "ray": r} for k, (s, r) in timing.items()},
                    "total_s": time.perf_counter() - t_start}, f, indent=2)
     print(f"\nDone in {time.perf_counter() - t_start:.0f} s. "

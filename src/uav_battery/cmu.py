@@ -21,14 +21,19 @@ For each mission cycle:
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import re
+import urllib.request
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import lsq_linear
 from scipy.signal import lfilter
+
+FIGSHARE_FILES = "https://api.figshare.com/v2/articles/14226830/files?page_size=200"
 
 # Column names as published in the dataset descriptor.
 COLUMNS = {
@@ -40,7 +45,8 @@ COLUMNS = {
 
 BASELINE_MISSION = [("takeoff", 54.0, 75), ("cruise", 16.0, 800), ("landing", 54.0, 105)]
 CELL_CAPACITY_AH = 3.0
-V_MIN = 2.5
+V_MIN = 2.5                 # the experiment stops a discharge here
+LANDING_S = 105             # planned landing time, the same for every cell
 
 # Test matrix (Table 2 of the paper): which factor each cell changes.
 CELL_GROUP = {
@@ -48,7 +54,7 @@ CELL_GROUP = {
     "VAH02": "cruise 1000 s", "VAH15": "cruise 1000 s", "VAH22": "cruise 1000 s",
     "VAH13": "cruise 600 s", "VAH26": "cruise 600 s",
     "VAH05": "power -10%", "VAH28": "power -10%",
-    "VAH11": "power -20%", "VAH12": "power -20%",
+    "VAH11": "power -20%", "VAH12": "cruise 400 s",
     "VAH06": "charge C/2", "VAH24": "charge C/2",
     "VAH16": "charge 1.5C", "VAH20": "charge 1.5C",
     "VAH07": "charge to 4.0 V", "VAH23": "charge to 4.1 V",
@@ -58,7 +64,7 @@ CELL_GROUP = {
 
 FEATURES = [
     "v_end_cruise", "i_end_cruise", "ah_before_landing", "wh_before_landing",
-    "temp_end_cruise", "temp_max", "landing_power_w", "landing_s", "r0", "r_slow",
+    "temp_end_cruise", "temp_max", "landing_power_w", "r0", "r_slow",
     "ocv_slope", "fit_rmse", "cycle",
 ]
 
@@ -66,6 +72,29 @@ FEATURES = [
 # ----------------------------------------------------------------------------
 # Loading
 # ----------------------------------------------------------------------------
+
+def download(dest="evtol_data", cells=None):
+    """
+    Fetch the dataset (about 1.6 GB) and check every file against its published checksum.
+    `cells` limits it, e.g. ["VAH01", "VAH11"]. Files already present are kept.
+    """
+    os.makedirs(dest, exist_ok=True)
+    with urllib.request.urlopen(FIGSHARE_FILES, timeout=60) as reply:
+        files = json.load(reply)
+    for f in files:
+        if not f["name"].lower().endswith(".csv") or "impedance" in f["name"].lower():
+            continue
+        if cells and cell_id(f["name"]) not in cells:
+            continue
+        path = os.path.join(dest, f["name"])
+        if not os.path.exists(path):
+            print(f"downloading {f['name']} ({f['size'] / 1e6:.0f} MB)", flush=True)
+            urllib.request.urlretrieve(f["download_url"], path)
+        with open(path, "rb") as data:
+            if hashlib.file_digest(data, "md5").hexdigest() != f["computed_md5"]:
+                raise OSError(f"{path} doesn't match its published checksum; delete it and try again")
+    return dest
+
 
 def cell_id(path: str) -> str:
     m = re.search(r"VAH\d+", os.path.basename(path))
@@ -78,70 +107,87 @@ def find_cells(data_dir: str):
     return [os.path.join(data_dir, f) for f in files]
 
 
-def load_missions(path: str, min_current_a=2.0, min_duration_s=400, every=1):
+def load_missions(path: str, every=1):
     """
-    Read one cell's CSV and return its mission discharges, resampled to 1 Hz.
+    Read one cell's CSV and find its flights: the long runs of mission-level discharge,
+    in time order, resampled to 1 Hz.
 
-    The discharge sign is inferred from the discharge-energy counter, and
-    missions are the long runs above `min_current_a`, which excludes charging,
-    rests and the low-rate reference tests.
+    The file's own cycleNumber can't be used for this. It restarts partway through, so one
+    number covers several flights. Flights are numbered here from 1 in the order they
+    happened. Charging, rests and the slow reference tests draw too little current to count.
+
+    Returns (missions, rejected), where rejected counts long discharges that weren't usable
+    flights, by reason.
     """
-    df = pd.read_csv(path)
-    df = df.rename(columns={k: v for k, v in COLUMNS.items() if k in df.columns})
-    missing = {"t", "v", "i_ma", "cycle"} - set(df.columns)
+    df = pd.read_csv(path, usecols=lambda c: c in COLUMNS).rename(columns=COLUMNS)
+    missing = {"t", "v", "i_ma"} - set(df.columns)
     if missing:
         raise ValueError(f"{path}: missing columns {sorted(missing)}")
-
-    i_raw = df["i_ma"].to_numpy(float) / 1000.0
-    if "e_dis" in df.columns:
-        rising = np.diff(df["e_dis"].to_numpy(float), prepend=np.nan) > 0
-        sign = np.sign(np.median(i_raw[rising])) if rising.any() else -1.0
-    else:
-        sign = -1.0
-    df["i"] = sign * i_raw                           # positive = discharge
-    if "temp" not in df.columns:
-        df["temp"] = np.nan
+    t, v = df["t"].to_numpy(float), df["v"].to_numpy(float)
+    i = _discharge_sign(df) * df["i_ma"].to_numpy(float) / 1000.0       # positive = discharge
+    temp = df["temp"].to_numpy(float) if "temp" in df else np.full(len(t), np.nan)
 
     cid = cell_id(path)
-    out = []
-    cycles = sorted(df["cycle"].unique())[::every]
-    for cyc, g in df[df["cycle"].isin(cycles)].groupby("cycle", sort=True):
-        mission = _mission_from_cycle(g, min_current_a, min_duration_s)
-        if mission is not None:
-            mission.update(cell=cid, cycle=int(cyc), group=CELL_GROUP.get(cid, "unknown"))
-            out.append(mission)
-    return out
+    out, rejected = [], {}
+    for number, (a, b) in enumerate(_long_discharges(t, i), start=1):
+        if (number - 1) % every:
+            continue
+        mission, reason = _mission(t[a:b], v[a:b], i[a:b], temp[a:b])
+        if mission is None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+            continue
+        mission.update(cell=cid, cycle=number, group=CELL_GROUP.get(cid, "unknown"))
+        out.append(mission)
+    return out, rejected
 
 
-def _mission_from_cycle(g, min_current_a, min_duration_s):
-    t = g["t"].to_numpy(float)
-    on = g["i"].to_numpy(float) > min_current_a
-    if on.sum() < 10:
-        return None
-    # Longest contiguous run of mission-level current.
-    edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(int), [0]))))
-    starts, ends = edges[::2], edges[1::2]
-    k = np.argmax(t[ends - 1] - t[starts])
-    a, b = starts[k], ends[k]
-    if t[b - 1] - t[a] < min_duration_s:
-        return None
+def _discharge_sign(df):
+    """
+    +1 or -1, whichever makes discharge current positive, judged by when the discharge
+    energy counter moves away from zero. (The published files count it downwards.)
+    """
+    if "e_dis" not in df:
+        return -1.0
+    rising = np.diff(np.abs(df["e_dis"].to_numpy(float)), prepend=np.nan) > 0
+    return float(np.sign(np.median(df["i_ma"].to_numpy(float)[rising]))) if rising.any() else -1.0
 
-    tt = t[a:b] - t[a]
-    grid = np.arange(0.0, tt[-1], 1.0)
-    v = np.interp(grid, tt, g["v"].to_numpy(float)[a:b])
-    i = np.interp(grid, tt, g["i"].to_numpy(float)[a:b])
-    temp = np.interp(grid, tt, g["temp"].to_numpy(float)[a:b])
 
-    # Landing = the final high-power run.
+def _long_discharges(t, i, min_current_a=2.0, min_duration_s=300, max_gap_s=25):
+    """(start, stop) of every sustained discharge, bridging brief dropouts in the record."""
+    on = np.concatenate(([False], i > min_current_a, [False]))
+    edges = np.flatnonzero(on[1:] != on[:-1])
+    runs = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        # A new recording can restart the clock, so a backwards step also ends a run.
+        if runs and 0 <= t[a] - t[runs[-1][1] - 1] <= max_gap_s:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    return [(a, b) for a, b in runs if t[b - 1] - t[a] >= min_duration_s]
+
+
+def _mission(t, v, i, temp):
+    """Resample one discharge to 1 Hz and find where landing starts: (mission, None) or
+    (None, reason)."""
+    if (np.diff(t) <= 0).any():
+        return None, "clock went backwards"
+    t = t - t[0]
+    grid = np.arange(0.0, t[-1], 1.0)
+    v, i, temp = (np.interp(grid, t, x) for x in (v, i, temp))
     p = v * i
     high = p > 0.6 * np.percentile(p, 99)
-    last_low = np.flatnonzero(~high)
-    if len(last_low) == 0:
-        return None
-    land = last_low[-1] + 1
-    if len(p) - land < 20 or land < 300:
-        return None
-    return {"v": v, "i": i, "temp": temp, "landing_start": int(land)}
+    if not high[:30].mean() > 0.5:
+        return None, "no takeoff at the start"
+    # Landing follows the last sustained low-power stretch. A dropout of a second or two
+    # during landing also reads as low power, so short stretches don't count.
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], ~high, [False]))))
+    cruise_ends = [b for a, b in zip(edges[::2], edges[1::2]) if b - a >= 30]
+    if not cruise_ends:
+        return None, "no cruise"
+    landing = int(cruise_ends[-1])
+    if len(p) - landing < 10:
+        return None, "stopped before landing"
+    return {"v": v, "i": i, "temp": temp, "landing_start": landing}, None
 
 
 # ----------------------------------------------------------------------------
@@ -212,7 +258,10 @@ def _ocv_at(fit, q):
 
 
 def physics_landing_vmin(fit, power_w, duration_s, dt=1.0):
-    """Simulate the landing at constant power from the end-of-cruise state."""
+    """
+    Lowest voltage if the cell lands at constant power from its end-of-cruise state. Never
+    below V_MIN, because the experiment (like a real vehicle) stops there.
+    """
     q = fit["q_end"]
     states = list(fit["rc_end"])
     alphas = [math.exp(-dt / tau) for tau in fit["taus"]]
@@ -222,11 +271,11 @@ def physics_landing_vmin(fit, power_w, duration_s, dt=1.0):
         e = _ocv_at(fit, q) - sum(r * s for r, s in zip(fit["r_rc"], states))
         disc = e * e - 4.0 * r0 * power_w
         if disc <= 0:
-            return min(v_min, e / 2.0)          # cell cannot deliver the power
+            return V_MIN                        # cell cannot deliver the power
         i = (e - math.sqrt(disc)) / (2.0 * r0)
         v_min = min(v_min, e - i * r0)
         if v_min < V_MIN:
-            break
+            return V_MIN
         q += i * dt / 3600.0
         states = [a * s + (1 - a) * i for a, s in zip(alphas, states)]
     return v_min
@@ -240,7 +289,6 @@ def cycle_row(m, cfg):
     L = m["landing_start"]
     v, i, temp = m["v"], m["i"], m["temp"]
     p_land = float(np.median(v[L:] * i[L:]))
-    land_s = len(v) - L
     tail = slice(max(0, L - 10), L)
     dq = 0.02
     slope = (_ocv_at(fit, fit["q_end"]) - _ocv_at(fit, max(fit["q_end"] - dq, 0.0))) / dq
@@ -251,10 +299,12 @@ def cycle_row(m, cfg):
         "wh_before_landing": float((v[:L] * i[:L]).sum() / 3600.0),
         "temp_end_cruise": float(np.nanmean(temp[tail])) if np.isfinite(temp[tail]).any() else np.nan,
         "temp_max": float(np.nanmax(temp[:L])) if np.isfinite(temp[:L]).any() else np.nan,
-        "landing_power_w": p_land, "landing_s": float(land_s),
+        "landing_power_w": p_land,
         "r0": float(fit["r0"]), "r_slow": float(np.sum(fit["r_rc"])),
         "ocv_slope": float(slope), "fit_rmse": fit["rmse"],
-        "physics": float(physics_landing_vmin(fit, p_land, land_s)),
+        # The planned landing time, not the recorded one: a landing that was cut short is only
+        # known to be short afterwards.
+        "physics": float(physics_landing_vmin(fit, p_land, LANDING_S)),
         "v_min_landing": float(v[L:].min()),
     }
 

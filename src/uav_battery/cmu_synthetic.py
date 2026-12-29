@@ -29,6 +29,8 @@ def conditions(group):
     c = dict(cruise_s=800, power=1.0, chamber=25.0, c_rate=1.0, soc0=1.0, aging=1.0)
     if group == "cruise 1000 s":
         c.update(cruise_s=1000, aging=1.1)
+    elif group == "cruise 400 s":
+        c.update(cruise_s=400, aging=0.8)
     elif group == "cruise 600 s":
         c.update(cruise_s=600, aging=0.9)
     elif group == "power -10%":
@@ -70,10 +72,13 @@ def write_cell(cell, out_dir, n_cycles, seed):
     cond = conditions(CELL_GROUP[cell])
     spread = rng.normal(1.0, 0.05)
     power = mission_power(cond)
+    edges_s = np.cumsum([BASELINE_MISSION[0][2], cond["cruise_s"]])
     rows, t0 = [], 0.0
 
     def emit(t, v, i_a, e_dis, q_dis, e_chg, q_chg, temp, cyc, ns):
-        rows.append((t, v, i_a * 1000.0, e_chg, q_chg, e_dis, q_dis, temp, cyc, ns))
+        # Two quirks of the real files: discharge counters run negative, and cycleNumber
+        # restarts partway through, so one number covers several flights.
+        rows.append((t, v, i_a * 1000.0, e_chg, q_chg, -e_dis, -q_dis, temp, cyc % 50, ns))
 
     for n in range(1, n_cycles + 1):
         age = cond["aging"] * spread * n
@@ -83,34 +88,33 @@ def write_cell(cell, out_dir, n_cycles, seed):
         sim = simulate_power(pack, power, cond["chamber"], substeps=5, soc0=cond["soc0"],
                              ocv=CELL_OCV, v_cutoff=V_MIN)
         v, i = sim["v"], sim["i"]
-        if len(v) < 400:
+        if len(v) < edges_s[1] + 20:
             break                                              # end of life
         temp = thermal(i, pack.r0 + pack.r1 + pack.r2, cond["chamber"])
         e_cum = np.cumsum(v * i) / 3600.0
         q_cum = np.cumsum(i) / 3.6                             # mAh
-        edges = np.cumsum([BASELINE_MISSION[0][2], cond["cruise_s"]])
         for k in range(0, len(v), 2):                          # logged every 2 s
-            ns = 1 + int(k >= edges[0]) + int(k >= edges[1])
+            ns = 4 + int(k >= edges_s[0]) + int(k >= edges_s[1])
             emit(t0 + k, v[k] + rng.normal(0, 0.002), -i[k], e_cum[k], q_cum[k], 0.0, 0.0,
                  temp[k] + rng.normal(0, 0.1), n, ns)
         t0 += len(v)
         e_d, q_d = e_cum[-1], q_cum[-1]
 
         for k in range(0, 900, 60):                            # rest
-            emit(t0 + k, v[-1] + 0.25, 0.0, e_d, q_d, 0.0, 0.0, cond["chamber"], n, 4)
+            emit(t0 + k, v[-1] + 0.25, 0.0, e_d, q_d, 0.0, 0.0, cond["chamber"], n, 7)
         t0 += 900
         i_chg = cond["c_rate"] * CELL_CAPACITY_AH              # CC charge, coarsely logged
         chg_s = int(3600 * q_d / 1000.0 / i_chg) + 600
         for k in range(0, chg_s, 60):
             q_c = min(i_chg * k / 3.6, q_d)
             emit(t0 + k, 3.9 + 0.25 * k / chg_s, -(-i_chg), e_d, q_d, q_c * 3.8 / 1000.0, q_c,
-                 cond["chamber"] + 2.0, n, 5)
+                 cond["chamber"] + 2.0, n, 0)
         t0 += chg_s
 
         if n % 50 == 0:                                        # C/5 reference test (truncated)
             for k in range(0, 3600, 60):
                 emit(t0 + k, 4.1 - 0.4 * k / 3600, -0.6, e_d + 0.6 * 3.9 * k / 3.6e6 * 1000,
-                     q_d + 0.6 * k / 3.6, 0.0, 0.0, cond["chamber"], n, 6)
+                     q_d + 0.6 * k / 3.6, 0.0, 0.0, cond["chamber"], n, 3)
             t0 += 3600
 
     cols = ["time_s", "Ecell_V", "I_mA", "EnergyCharge_W_h", "QCharge_mA_h",
