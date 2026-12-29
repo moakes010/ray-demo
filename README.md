@@ -1,6 +1,6 @@
 # UAV battery endurance on Ray
 
-[![CI](https://github.com/moakes010/battery-ray-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/moakes010/battery-ray-demo/actions/workflows/ci.yml)
+[![CI](https://github.com/moakes010/ray-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/moakes010/ray-demo/actions/workflows/ci.yml)
 
 A small, self-contained example of **Ray** (with sklearn and Optuna) on an autonomy
 problem: *how much flight time does this multirotor have left?*
