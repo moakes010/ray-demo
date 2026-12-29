@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+._*
+
+# Run outputs
+demo_results.*
+cmu_results.*
+cmu_cycle_table.csv
+
+# Datasets (download or generate locally)
+evtol_data/
+synthetic_cmu/
+VAH*.csv
