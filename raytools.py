@@ -1,16 +1,10 @@
-"""Small Ray helpers shared by demo.py and demo_cmu.py."""
+"""Small Ray helpers shared by the demos."""
 from __future__ import annotations
 
 import time
 
+import optuna
 import ray
-
-try:
-    from ray.tune import RunConfig     # current Ray
-except ImportError:
-    from ray.train import RunConfig    # older Ray 2.x
-
-__all__ = ["RunConfig", "wait_all", "chunked", "banner"]
 
 
 def wait_all(refs, label):
@@ -25,6 +19,44 @@ def wait_all(refs, label):
             print(f"      {label}: {done}/{n} tasks done  ({time.perf_counter() - t0:.1f} s)")
             mark += 0.25
     return time.perf_counter() - t0
+
+
+def search_in_place(space, submit, data_refs, n_trials, batch=20, seed=0):
+    """
+    Optuna search for objectives that are cheap per trial but spread over a lot of data.
+
+    Ray Tune gives every trial its own worker process, which costs seconds. When a trial
+    takes milliseconds, that dominates. Here the driver asks Optuna for a batch of
+    candidates and sends the batch to the data: each task scores all of them on the
+    chunks it was given, and the driver adds up the partial scores.
+
+    `submit(configs, refs)` starts one task and returns its ObjectRef. The task returns an
+    array of (sum of errors, count) rows, one per config.
+    """
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    study = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(
+        seed=seed, multivariate=True, group=True, constant_liar=True,
+        n_startup_trials=min(2 * batch, max(1, n_trials // 3))))
+
+    n_groups = min(len(data_refs), 2 * int(ray.cluster_resources().get("CPU", 1)))
+    groups = [data_refs[k::n_groups] for k in range(n_groups)]
+    done = 0
+    while done < n_trials:
+        trials = [study.ask() for _ in range(min(batch, n_trials - done))]
+        for trial in trials:
+            space(trial)
+        configs = [dict(trial.params) for trial in trials]
+        totals = sum(ray.get([submit(configs, group) for group in groups]))
+        for trial, (error, count) in zip(trials, totals):
+            study.tell(trial, error / count if count else float("inf"))
+        done += len(trials)
+    return study
+
+
+def cluster_summary():
+    nodes = [n for n in ray.nodes() if n["Alive"]]
+    return {"ray": ray.__version__, "nodes": len(nodes),
+            "cpus": int(ray.cluster_resources().get("CPU", 0))}
 
 
 def chunked(seq, size):

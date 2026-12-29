@@ -4,9 +4,9 @@ Ray demo on the real Carnegie Mellon eVTOL battery dataset (Bills et al., 2023).
 Question: at the end of cruise, how low will the cell voltage sag during landing?
 
   1. Load cells            one Ray task per cell CSV; missions stay in the object store
-  2. Tune the circuit fit  Ray Tune + Optuna choose the circuit structure, time constants
-                           and OCV resolution by how well the *physics* predicts landing
-                           voltage; ASHA stops weak configs after a few cells
+  2. Tune the circuit fit  Optuna chooses the circuit structure, time constants and OCV
+                           resolution by how well the *physics* predicts landing voltage;
+                           candidate batches are sent to the cells
   3. Fit every cycle       ~21,000 per-cycle circuit fits as Ray tasks
   4. Leave-cells-out ML    sklearn on Ray's joblib backend; every prediction comes from
                            a model that never saw that cell
@@ -24,21 +24,16 @@ import argparse
 import json
 import os
 import time
-import warnings
 
 import numpy as np
-import optuna
 import pandas as pd
 import ray
-from ray import tune
-from ray.tune.schedulers import ASHAScheduler
-from ray.tune.search.optuna import OptunaSearch
 
 import cmu_evtol as cmu
-from raytools import RunConfig, banner, chunked, wait_all
+from raytools import banner, cluster_summary, search_in_place, wait_all
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
+SKIP_PENALTY_V = 1.0      # a config that cannot fit a cycle is charged this error for it
 
 
 # ----------------------------------------------------------------------------
@@ -49,8 +44,16 @@ def _load(path, every):
     return cmu.load_missions(path, every=every)
 
 
-def _subsample(missions, step):
-    return missions[::step]
+def _score(configs, step, *cells):
+    """Physics landing-voltage error of each config on every `step`-th cycle of these cells."""
+    out = np.zeros((len(configs), 2))
+    for missions in cells:
+        subset = missions[::step]
+        for j, cfg in enumerate(configs):
+            rows, skipped = cmu.rows_for(subset, cfg)
+            errors = sum(abs(r["physics"] - r["v_min_landing"]) for r in rows)
+            out[j] += (errors + SKIP_PENALTY_V * len(skipped), len(subset))
+    return out
 
 
 def _rows(missions, start, stop, cfg):
@@ -61,21 +64,11 @@ def _count(missions):
     return len(missions)
 
 
-load_cell = ray.remote(_load)
-count = ray.remote(_count)
-subsample = ray.remote(_subsample)
-fit_rows = ray.remote(_rows)
-
-
-def tune_trial(config, blocks):
-    """Score a circuit-fit config by the physics model's landing-voltage error,
-    one block of cells at a time, so ASHA can stop weak configs early."""
-    errors = []
-    for block in blocks:
-        for r in cmu.rows_for(block, config):
-            errors.append(abs(r["physics"] - r["v_min_landing"]))
-        tune.report({"mae_v": float(np.mean(errors)) if errors else 1.0,
-                     "cycles_seen": len(errors)})
+_task = ray.remote(num_cpus=1, max_retries=3)
+load_cell = _task(_load)
+count = _task(_count)
+score_cells = _task(_score)
+fit_rows = _task(_rows)
 
 
 # ----------------------------------------------------------------------------
@@ -97,49 +90,21 @@ def stage_load(paths, args, timing):
 
 
 def stage_tune(cell_refs, args, timing):
-    banner(f"2. Tune the circuit fit: Ray Tune + Optuna, {args.trials} trials")
-    # Every k-th cycle of every cell, pulled to the driver (small), grouped into blocks of cells.
-    per_cell = ray.get([subsample.remote(r, args.tune_every) for r in cell_refs])
-    order = np.random.default_rng(args.seed).permutation(len(per_cell))
-    blocks = [sum((per_cell[j] for j in order[k::args.rungs]), []) for k in range(args.rungs)]
-    n_cycles = sum(len(b) for b in blocks)
+    banner(f"2. Tune the circuit fit: {args.trials} candidates, every {args.tune_every}th cycle")
+    t0 = time.perf_counter()
+    _score([cmu.DEFAULT_CFG], args.tune_every, ray.get(cell_refs[0]))
+    serial = (time.perf_counter() - t0) * len(cell_refs) * args.trials
 
     t0 = time.perf_counter()
-    cmu.rows_for(blocks[0], cmu.DEFAULT_CFG)
-    serial = (time.perf_counter() - t0) * args.rungs * args.trials
-
-    searcher = OptunaSearch(space=cmu.search_space, metric="mae_v", mode="min",
-                            sampler=optuna.samplers.TPESampler(seed=args.seed, multivariate=True,
-                                                               group=True, n_startup_trials=15))
-    scheduler = ASHAScheduler(metric="mae_v", mode="min", time_attr="training_iteration",
-                              max_t=args.rungs, grace_period=1, reduction_factor=3)
-    tuner = tune.Tuner(
-        tune.with_resources(tune.with_parameters(tune_trial, blocks=blocks), {"cpu": 1}),
-        tune_config=tune.TuneConfig(search_alg=searcher, scheduler=scheduler,
-                                    num_samples=args.trials,
-                                    max_concurrent_trials=args.concurrency),
-        run_config=RunConfig(name="cmu_circuit_fit", storage_path=args.storage),
-    )
-    t0 = time.perf_counter()
-    results = tuner.fit()
+    study = search_in_place(
+        cmu.search_space,
+        lambda configs, refs: score_cells.remote(configs, args.tune_every, *refs),
+        cell_refs, args.trials, batch=args.batch, seed=args.seed)
     t_ray = time.perf_counter() - t0
-
-    full, curves = [], []
-    for r in results:
-        df = r.metrics_dataframe
-        if r.error or df is None or df.empty:
-            continue
-        curves.append((df["cycles_seen"].to_numpy(), df["mae_v"].to_numpy()))
-        if df["training_iteration"].max() >= args.rungs:
-            full.append(r)
-    best = min(full, key=lambda r: r.metrics["mae_v"])
-    cfg = {k: best.config[k] for k in ["structure", "tau1", "tau2", "n_knots", "smooth"]
-           if k in best.config}
     timing["2. circuit tuning"] = (serial, t_ray)
-    print(f"   {len(curves)} trials on {n_cycles} cycles, {len(curves) - len(full)} stopped early")
-    print(f"   best physics landing-voltage MAE {best.metrics['mae_v'] * 1000:.0f} mV with {cfg}")
-    print(f"   serial estimate (no pruning) {serial:.0f} s  ->  Ray Tune {t_ray:.0f} s")
-    return cfg, curves, best.metrics["mae_v"]
+    print(f"   best physics landing-voltage MAE {study.best_value * 1000:.0f} mV with {study.best_params}")
+    print(f"   serial estimate {serial:.1f} s  ->  Ray {t_ray:.1f} s ({serial / t_ray:.1f}x)")
+    return dict(study.best_params), [t.value for t in study.trials], study.best_value
 
 
 def stage_fit_all(cell_refs, counts, cfg, args, timing):
@@ -147,17 +112,25 @@ def stage_fit_all(cell_refs, counts, cfg, args, timing):
     banner(f"3. Fit all {total} cycles with the tuned config")
     t0 = time.perf_counter()
     _rows(ray.get(cell_refs[0]), 0, args.chunk, cfg)
-    serial = (time.perf_counter() - t0) / args.chunk * total
+    serial = (time.perf_counter() - t0) / min(args.chunk, counts[0]) * total
 
     cfg_ref = ray.put(cfg)
     refs = [fit_rows.remote(ref, s, s + args.chunk, cfg_ref)
             for ref, n in zip(cell_refs, counts) for s in range(0, n, args.chunk)]
     t_ray = wait_all(refs, "fit chunks")
-    df = pd.DataFrame([row for part in ray.get(refs) for row in part])
+    parts = ray.get(refs)
+    df = pd.DataFrame([row for rows, _ in parts for row in rows])
+    skipped = [s for _, sk in parts for s in sk]
     timing["3. per-cycle fits"] = (serial, t_ray)
     print(f"   {len(df)} rows; serial estimate {serial:.0f} s  ->  Ray {t_ray:.1f} s "
           f"({serial / t_ray:.1f}x)")
-    return df
+    if skipped:
+        print(f"   WARNING: {len(skipped)} of {total} cycles could not be fitted, for example:")
+        for cell, cycle, reason in skipped[:5]:
+            print(f"     {cell} cycle {cycle}: {reason}")
+        if len(skipped) > args.max_skipped * total:
+            raise SystemExit(f"more than {args.max_skipped:.0%} of cycles were skipped; stopping")
+    return df, skipped
 
 
 def stage_models(df, args, timing):
@@ -207,7 +180,7 @@ def family(group):
     return next((v for k, v in FAMILY.items() if group.startswith(k)), "other")
 
 
-def plot(path, df, curves, best_mae, timing, table):
+def plot(path, df, trial_mae, timing, table):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -245,18 +218,15 @@ def plot(path, df, curves, best_mae, timing, table):
     ax[0, 0].legend(frameon=False, title="cell varies", fontsize=8, title_fontsize=8, loc="lower left")
 
     a = ax[0, 2]
-    max_len = max(len(c[0]) for c in curves)
-    for x, y in curves:
-        done = len(x) == max_len
-        a.plot(x, np.array(y) * 1000, color=blue if done else gray, lw=1.0 if done else 0.7,
-               alpha=0.8 if done else 0.5)
-    a.axhline(best_mae * 1000, color=orange, lw=1.5, ls="--")
-    a.text(0.98, best_mae * 1000, f" best {best_mae * 1000:.0f} mV", color=ink, ha="right",
-           va="bottom", transform=a.get_yaxis_transform())
+    mae = np.array(trial_mae) * 1000
+    a.scatter(np.arange(1, len(mae) + 1), mae, s=12, color=gray, label="candidate", linewidths=0)
+    a.plot(np.arange(1, len(mae) + 1), np.minimum.accumulate(mae), color=blue, lw=1.8,
+           label="best so far")
     a.set_yscale("log")
-    a.set_xlabel("cycles scored so far")
+    a.set_xlabel("candidates scored")
     a.set_ylabel("physics landing-voltage MAE (mV)")
-    a.set_title("Ray Tune + Optuna: ASHA stops weak fits (gray)")
+    a.set_title("Optuna search over circuit fits")
+    a.legend(frameon=False)
 
     a = ax[1, 0]
     groups = list(table)
@@ -313,20 +283,20 @@ def parse_args():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", required=True, help="folder with the cell CSVs (VAH01.csv, ...)")
     p.add_argument("--address", default=None, help="Ray cluster address (default: local)")
-    p.add_argument("--storage", default=None, help="Ray Tune storage path (shared on multi-node)")
     p.add_argument("--every", type=int, default=1, help="use every k-th cycle (1 = all)")
     p.add_argument("--tune-every", type=int, default=10, help="cycle stride for tuning trials")
-    p.add_argument("--rungs", type=int, default=4, help="blocks of cells per trial (ASHA rungs)")
-    p.add_argument("--trials", type=int, default=120)
-    p.add_argument("--concurrency", type=int, default=None)
+    p.add_argument("--trials", type=int, default=120, help="candidate circuit fits to score")
+    p.add_argument("--batch", type=int, default=12, help="candidates per round of the search")
+    p.add_argument("--max-skipped", type=float, default=0.02,
+                   help="stop if more than this fraction of cycles cannot be fitted")
     p.add_argument("--chunk", type=int, default=100, help="cycles per fitting task")
     p.add_argument("--search-iter", type=int, default=10)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--smoke", action="store_true")
     args = p.parse_args()
     if args.smoke:
-        args.every, args.tune_every, args.rungs = 5, 4, 3
-        args.trials, args.chunk, args.search_iter = 20, 25, 3
+        args.every, args.tune_every = 5, 4
+        args.trials, args.chunk, args.search_iter = 36, 25, 3
     return args
 
 
@@ -341,22 +311,24 @@ def main():
     ctx = ray.init(address=args.address,
                    runtime_env={"working_dir": HERE,
                                 "excludes": ["*.png", "*.json", "__pycache__", "*.csv"]})
+    cluster = cluster_summary()
     dashboard = getattr(ctx, "dashboard_url", None)
-    print(f"Ray: {int(ray.cluster_resources().get('CPU', 0))} CPUs"
+    print(f"Ray {cluster['ray']}: {cluster['nodes']} node(s), {cluster['cpus']} CPUs"
           + (f", dashboard http://{dashboard}" if dashboard else ""))
 
     timing = {}
     t_start = time.perf_counter()
     cell_refs, counts = stage_load(paths, args, timing)
-    cfg, curves, best_mae = stage_tune(cell_refs, args, timing)
-    df = stage_fit_all(cell_refs, counts, cfg, args, timing)
+    cfg, trial_mae, best_mae = stage_tune(cell_refs, args, timing)
+    df, skipped = stage_fit_all(cell_refs, counts, cfg, args, timing)
     df = stage_models(df, args, timing)
     table = report(df)
 
-    plot(os.path.join(os.getcwd(), "cmu_results.png"), df, curves, best_mae, timing, table)
+    plot(os.path.join(os.getcwd(), "cmu_results.png"), df, trial_mae, timing, table)
     df.to_csv(os.path.join(os.getcwd(), "cmu_cycle_table.csv"), index=False)
     with open(os.path.join(os.getcwd(), "cmu_results.json"), "w") as f:
-        json.dump({"best_config": cfg, "physics_tune_mae_v": best_mae, "mae_mv_by_condition": table,
+        json.dump({"cluster": cluster, "cycles": len(df), "cycles_skipped": len(skipped),
+                   "best_config": cfg, "physics_tune_mae_v": best_mae, "mae_mv_by_condition": table,
                    "timing_s": {k: {"serial_estimate": s, "ray": r} for k, (s, r) in timing.items()},
                    "total_s": time.perf_counter() - t_start}, f, indent=2)
     print(f"\nDone in {time.perf_counter() - t_start:.0f} s. "

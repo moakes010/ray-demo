@@ -234,6 +234,8 @@ def physics_landing_vmin(fit, power_w, duration_s, dt=1.0):
 
 def cycle_row(m, cfg):
     """Everything known before landing, plus the physics prediction and the truth."""
+    if not (np.isfinite(m["v"]).all() and np.isfinite(m["i"]).all()):
+        raise ValueError("voltage or current has missing samples")
     fit = fit_cycle(m, cfg)
     L = m["landing_start"]
     v, i, temp = m["v"], m["i"], m["temp"]
@@ -258,13 +260,17 @@ def cycle_row(m, cfg):
 
 
 def rows_for(missions, cfg):
-    rows = []
+    """
+    One row per cycle. A cycle whose fit fails is reported, not silently dropped:
+    returns (rows, skipped), with skipped as (cell, cycle, reason) tuples.
+    """
+    rows, skipped = [], []
     for m in missions:
         try:
             rows.append(cycle_row(m, cfg))
-        except Exception:                        # a malformed cycle should not kill a task
-            continue
-    return rows
+        except (ValueError, IndexError, ArithmeticError, np.linalg.LinAlgError) as err:
+            skipped.append((m.get("cell"), m.get("cycle"), f"{type(err).__name__}: {err}"))
+    return rows, skipped
 
 
 # ----------------------------------------------------------------------------

@@ -117,10 +117,39 @@ def build_dataset(pack: PackParams, logs, n=16, seed=0):
     return X, y, phys, groups
 
 
+def search_space(trial):
+    """Optuna define-by-run space for the gradient-boosting models (used by Ray Tune)."""
+    trial.suggest_float("learning_rate", 0.02, 0.3, log=True)
+    trial.suggest_int("max_leaf_nodes", 15, 63)
+    trial.suggest_int("min_samples_leaf", 10, 80)
+    trial.suggest_float("l2_regularization", 1e-4, 1.0, log=True)
+
+
+def model_data(kind, X, y, phys):
+    """Inputs and target per model: the hybrid learns the physics model's error."""
+    return (X, y) if kind == "ml" else (np.column_stack([X, phys]), y - phys)
+
+
+def fit_gbm(config, kind, X, y, phys, seed=0):
+    from sklearn.ensemble import HistGradientBoostingRegressor
+
+    Xk, target = model_data(kind, X, y, phys)
+    return HistGradientBoostingRegressor(max_iter=300, random_state=seed, **config).fit(Xk, target)
+
+
+def fold_errors(config, X, y, phys, train, test, seed=0):
+    """Validation MAE of both models on one cross-validation fold."""
+    out = {}
+    for kind in ("ml", "hybrid"):
+        model = fit_gbm(config, kind, X[train], y[train], phys[train], seed)
+        Xk, target = model_data(kind, X[test], y[test], phys[test])
+        out[kind] = float(np.mean(np.abs(model.predict(Xk) - target)))
+    return out
+
+
 def fit_models(X, y, phys, groups, n_iter=20, cv=5, n_jobs=None, seed=0):
     """
-    Tune and fit the ML and hybrid models with sklearn's RandomizedSearchCV.
-    Under `joblib.parallel_backend("ray")` the n_iter * cv fits run on the Ray cluster.
+    Serial version of the model search, used by check_core.py: sklearn's RandomizedSearchCV.
     GroupKFold keeps every snapshot of a flight in the same fold (no leakage).
     """
     from scipy.stats import loguniform, randint
