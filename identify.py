@@ -54,27 +54,24 @@ PACK_RANGES = dict(capacity_ah=(8.0, 12.0), r0=(0.005, 0.06), r1=(0.001, 0.04),
                    temp_coeff=(0.0, 0.05), cold_capacity_loss=(0.0, 0.015))
 
 
-def make_search_space(ranges=None):
-    """Build an Optuna define-by-run space over the given parameter ranges."""
-    rg = dict(PACK_RANGES, **(ranges or {}))
+def search_space(trial, ranges=PACK_RANGES):
+    """
+    Optuna define-by-run space for the synthetic 6S pack, for OptunaSearch(space=...).
 
-    def space(trial):
-        structure = trial.suggest_categorical("structure", ["1rc", "2rc"])
-        trial.suggest_float("capacity_ah", *rg["capacity_ah"])
-        trial.suggest_float("r0", *rg["r0"], log=True)
-        trial.suggest_float("r1", *rg["r1"], log=True)
-        trial.suggest_float("tau1", *rg["tau1"], log=True)
-        if structure == "2rc":
-            trial.suggest_float("r2", *rg["r2"], log=True)
-            trial.suggest_float("tau2", *rg["tau2"], log=True)
-        trial.suggest_float("temp_coeff", *rg["temp_coeff"])
-        trial.suggest_float("cold_capacity_loss", *rg["cold_capacity_loss"])
-
-    return space
-
-
-# Optuna define-by-run space for the synthetic 6S pack. Works with OptunaSearch(space=...).
-search_space = make_search_space()
+    This has to stay a module-level function: Ray Tune pickles the searcher when it
+    checkpoints an experiment, and a closure can't be pickled. For other ranges, use
+    functools.partial(search_space, ranges=...).
+    """
+    structure = trial.suggest_categorical("structure", ["1rc", "2rc"])
+    trial.suggest_float("capacity_ah", *ranges["capacity_ah"])
+    trial.suggest_float("r0", *ranges["r0"], log=True)
+    trial.suggest_float("r1", *ranges["r1"], log=True)
+    trial.suggest_float("tau1", *ranges["tau1"], log=True)
+    if structure == "2rc":
+        trial.suggest_float("r2", *ranges["r2"], log=True)
+        trial.suggest_float("tau2", *ranges["tau2"], log=True)
+    trial.suggest_float("temp_coeff", *ranges["temp_coeff"])
+    trial.suggest_float("cold_capacity_loss", *ranges["cold_capacity_loss"])
 
 
 def config_to_pack(cfg: dict) -> PackParams:
