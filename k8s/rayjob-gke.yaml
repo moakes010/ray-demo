@@ -1,0 +1,60 @@
+# The job from rayjob.yaml, sized for GKE. run_gke.sh fills in ${NAME}, ${WORKERS}, ${FLIGHTS}
+# and ${IMAGE}.
+#
+# Each worker asks for one full CPU on a 2-CPU VM, so two can never share a VM. The worker VMs
+# are tainted to keep everything else off them; the head and the operators run on the first node.
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: ${NAME}
+  labels:
+    kueue.x-k8s.io/queue-name: battery-queue
+spec:
+  entrypoint: python -m uav_battery.scaling --address auto --workers ${WORKERS} --flights ${FLIGHTS}
+  # Kueue needs the cluster to go away with the job, or its quota would never be released.
+  shutdownAfterJobFinishes: true
+  ttlSecondsAfterFinished: 0
+  backoffLimit: 0
+  submitterPodTemplate:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: ray-job-submitter
+          image: ${IMAGE}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 1Gi}
+  rayClusterSpec:
+    rayVersion: "2.61.0"
+    authOptions:
+      mode: token
+    headGroupSpec:
+      rayStartParams:
+        num-cpus: "0"              # keep tasks off the head, so losing a worker can't take it down
+      template:
+        spec:
+          containers:
+            - name: ray-head
+              image: ${IMAGE}
+              resources:
+                requests: {cpu: 1500m, memory: 3Gi}
+                limits: {cpu: "2", memory: 4Gi}
+    workerGroupSpecs:
+      - groupName: cpu
+        replicas: ${WORKERS}
+        minReplicas: ${WORKERS}
+        maxReplicas: ${WORKERS}
+        rayStartParams:
+          num-cpus: "1"
+        template:
+          spec:
+            nodeSelector:
+              cloud.google.com/gke-nodepool: workers
+            tolerations:
+              - {key: ray-demo/worker, operator: Exists, effect: NoSchedule}
+            containers:
+              - name: ray-worker
+                image: ${IMAGE}
+                resources:
+                  requests: {cpu: "1", memory: 3Gi}
+                  limits: {cpu: "1", memory: 4Gi}
