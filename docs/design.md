@@ -92,8 +92,8 @@ hybrid. Those numbers check the code; they say nothing about real cells.
 To run it on the real data, download the cell files (`VAH01.csv` and so on) into one folder:
 
 ```bash
-python demo_cmu.py --data path/to/evtol_data --smoke
-python demo_cmu.py --data path/to/evtol_data
+python -m uav_battery.demo_cmu --data path/to/evtol_data --smoke
+python -m uav_battery.demo_cmu --data path/to/evtol_data
 ```
 
 Check three things the loader infers on the first real cell: the sign of the current, which rows are

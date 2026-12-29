@@ -5,7 +5,8 @@
 
 **How much flight time does this drone have left?** This project answers that with a battery
 physics model and machine learning, and uses it as a realistic workload for distributed
-computing: Ray for the work, KubeRay to run it on Kubernetes, and Kueue to queue the jobs.
+computing: Ray for training, Ray Serve for predictions, KubeRay to run on Kubernetes, and Kueue to
+queue the jobs.
 
 ![Runtime on 1, 2 and 4 Kubernetes workers, seconds per stage on one core and on Ray, and prediction error by flight condition](docs/results.png)
 
@@ -17,6 +18,9 @@ computing: Ray for the work, KubeRay to run it on Kubernetes, and Kueue to queue
 - **Recovery.** A worker is killed mid-run. The job still finishes with an identical checksum, 11 s
   later than an undisturbed run in one test and 24 s later in another. CI repeats this on every
   code change.
+- **Serving.** The trained model runs behind an HTTP endpoint. Answering requests in batches handles
+  2.6x as many per second. When a replica is killed under load, a few requests fail and all of them
+  succeed on one retry. [How it works](docs/serving.md)
 - **Matching the tool to the cost of the work.** The first version gave every trial of the battery
   fit its own Ray Tune worker and took 607 s. Sending batches of candidates to the data takes
   33 s and scores 13 times as many flights. [Why](docs/design.md#two-kinds-of-search)
@@ -47,25 +51,35 @@ Kubernetes: 2,400 flights, with each worker capped at half a CPU.
 All eight runs gave the same checksum, `2eaf1b0a816ed68a`. Times differ between the two sets because
 GitHub assigns a different machine each time. The chart shows the first set.
 
+Serving: 32 clients against two replicas on one 4-CPU machine.
+
+| Case | Requests per second | Median response |
+|---|---|---|
+| One at a time | 70 | 466 ms |
+| Batched | 179 | 180 ms |
+| Batched, one replica killed | 164 | 192 ms |
+
 The raw numbers are in [`results/`](results).
 
 ## Run it
 
 ```bash
-pip install -r requirements.txt
-python demo.py --smoke      # quick check, under a minute on 4 CPUs
-python demo.py              # full run, about 4 minutes on 4 CPUs
-./k8s/run_kind.sh           # Kubernetes runs; needs docker, kind, kubectl and helm
+pip install -e ".[dev]"
+python -m uav_battery.demo --smoke    # quick check, under a minute on 4 CPUs
+python -m uav_battery.demo            # full run, about 4 minutes on 4 CPUs
+python -m uav_battery.serve           # serve the model that run trained
+python -m uav_battery.load_test       # measure the endpoint
+pytest
+./k8s/run_kind.sh                     # Kubernetes runs; needs docker, kind, kubectl and helm
 ```
-
-For the tests: `pip install -r requirements-dev.txt && pytest`.
 
 ## Limits
 
 - **One physical machine so far.** The Kubernetes workers are separate pods and Ray nodes, but they
-  share one 4-CPU host. Real network costs and larger clusters are untested.
+  share one 4-CPU host. Real network costs and larger clusters are untested. Serving has only run
+  outside Kubernetes.
 - **CPU only.** Nothing here uses a GPU.
-- **Real battery data is not included in these results.** `demo_cmu.py` applies the same method to
+- **No real battery data in these results.** `demo_cmu.py` applies the same method to
   Carnegie Mellon's eVTOL battery dataset, but it has only been run on generated cells in that
   format. [Details](docs/design.md#carnegie-mellon-battery-data)
 - **The simulated battery is illustrative.** Its parameters are plausible for a 6 kg multirotor, not
@@ -75,11 +89,13 @@ For the tests: `pip install -r requirements-dev.txt && pytest`.
 
 | Path | Contents |
 |---|---|
-| `demo.py`, `demo_cmu.py` | The two pipelines |
-| `tasks.py`, `raytools.py` | Ray tasks, and the search that sends candidates to the data |
-| `battery.py`, `missions.py`, `identify.py`, `predict.py` | Physics, simulated flights, model fitting, predictors |
-| `cmu_evtol.py`, `cmu_synthetic.py`, `evtol_data.py` | Carnegie Mellon data: loading and fitting, generated cells, download helper |
-| `scaling.py`, `k8s/`, `Dockerfile` | The scaling and recovery runs on Kubernetes |
-| `check_core.py`, `tests/` | The pipeline without Ray, and the tests, including killed workers |
+| `src/uav_battery/demo.py`, `demo_cmu.py` | The two training pipelines |
+| `src/uav_battery/serve.py`, `load_test.py`, `model.py` | The HTTP endpoint, its load test, and the saved model |
+| `src/uav_battery/tasks.py`, `raytools.py`, `scaling.py` | Ray tasks, the search that sends candidates to the data, and the scaling and recovery workload |
+| `src/uav_battery/battery.py`, `missions.py`, `identify.py`, `predict.py` | Physics, simulated flights, model fitting, predictors |
+| `src/uav_battery/cmu.py`, `cmu_synthetic.py` | Carnegie Mellon data: loading and fitting, and generated cells |
+| `k8s/`, `Dockerfile` | Queue, job template and test script for Kubernetes |
+| `tests/` | Unit tests, plus killed workers and replicas on real Ray |
 | [`docs/design.md`](docs/design.md) | The model, the Ray design choices, and full error tables |
+| [`docs/serving.md`](docs/serving.md) | The endpoint, batching, and load-test results |
 | [`docs/kubernetes.md`](docs/kubernetes.md) | Queue, authentication, sizing, and moving to a real cluster |

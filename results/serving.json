@@ -1,0 +1,40 @@
+{
+  "ray": "2.61.0",
+  "cpus": 4,
+  "replicas": 2,
+  "clients": 32,
+  "seconds": 20,
+  "cases": {
+    "one at a time": {
+      "requests": 1390,
+      "per_second": 69.5,
+      "p50_ms": 465.9,
+      "p95_ms": 535.4,
+      "p99_ms": 557.3,
+      "failed_first_try": 0,
+      "failed_after_retry": 0,
+      "last_error": null
+    },
+    "batched": {
+      "requests": 3581,
+      "per_second": 179.1,
+      "p50_ms": 180.3,
+      "p95_ms": 229.8,
+      "p99_ms": 269.2,
+      "failed_first_try": 0,
+      "failed_after_retry": 0,
+      "last_error": null
+    },
+    "batched, replica killed": {
+      "requests": 3271,
+      "per_second": 163.6,
+      "p50_ms": 191.5,
+      "p95_ms": 269.4,
+      "p99_ms": 359.2,
+      "failed_first_try": 17,
+      "failed_after_retry": 0,
+      "last_error": "500: Internal Server Error"
+    }
+  },
+  "replicas_at_end": 2
+}
