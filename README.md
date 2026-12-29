@@ -9,8 +9,8 @@ The physics is a three-line ODE: an equivalent-circuit battery model driven by a
 power profile. That keeps the problem easy to follow, so the focus stays on how Ray
 distributes each stage.
 
-> **Status:** the pipeline logic has been run end to end serially. The Ray entry points
-> have not yet been run on a real Ray cluster. See [Status](#status).
+> **Status:** both demos run end to end on Ray in CI, on a single 4-CPU machine. They have
+> not been run on a multi-node cluster, or on the real CMU files. See [Status](#status).
 
 There are two parts:
 
@@ -66,6 +66,24 @@ which gives every log a ground-truth "time to cutoff."
 
 Each stage times a small serial run of the same function and extrapolates, so the
 chart shows serial-versus-Ray wall-clock per stage.
+
+### Measured timings
+
+Full run of `demo.py` on one 4-CPU GitHub-hosted runner (Ray 2.61, 833 s in total). Serial times
+are extrapolated from a small serial run of the same function.
+
+| Stage | Serial estimate (s) | Ray (s) | Speedup |
+|---|---|---|---|
+| 1. Fleet simulation | 20.8 | 10.9 | 1.9x |
+| 2. Model identification | 5.9 | 606.6 | 0.01x |
+| 3. Features | 66.5 | 32.6 | 2.0x |
+| 4. Predictors | not measured | 170.9 | - |
+| 5. Stress test | 26.1 | 9.0 | 2.9x |
+
+Stage 2 is much slower on Ray Tune than it would be serially. Scoring one candidate circuit on
+300 flights takes about 20 ms, while Tune spends about 2 s per trial on overhead. The stage shows how
+Tune, Optuna and ASHA fit together, but this objective is too cheap to benefit from them. Tune
+pays off when a single trial takes far longer than that overhead.
 
 ## Real data: the CMU eVTOL battery dataset
 
@@ -150,21 +168,22 @@ numbers on the real cells; that comparison is the point of running it.
   workers. The driver only pulls the few hundred logs the circuit fit needs.
 - **Task granularity matters.** One flight takes a few milliseconds, so tasks batch 25.
   Try `--chunk 1` to show the scheduling overhead.
-- **Pruning is a compute multiplier.** In panel 2, gray trials were stopped by ASHA after
-  a fraction of the flights, so more of the trial budget goes to promising candidates.
+- **Pruning saves work only when trials are expensive.** In panel 2, gray trials were stopped
+  early by ASHA (100 of 300 in the full run). Here each trial is so cheap that the saving is
+  small next to Tune's overhead.
 - **Envelope coverage is why cheap simulation matters.** Stage 4 also trains models on
   nominal flights only, to show what happens when the training data misses part of the envelope.
 
-Mean absolute error in seconds, from a serial run with 2,000 training flights and 200 fresh
-test flights per condition (random search in place of Optuna):
+Mean absolute error in seconds, from the full Ray run (4,000 training flights, 200 fresh test
+flights per condition):
 
 | Condition | Physics | ML, full fleet | Hybrid, full fleet | ML, nominal only | Hybrid, nominal only |
 |---|---|---|---|---|---|
-| nominal | 103 | 39 | 38 | 40 | 40 |
-| cold | 104 | 49 | 48 | 56 | 57 |
-| heavy | 76 | 36 | 35 | 119 | 74 |
-| aged | 108 | 41 | 41 | 61 | 105 |
-| worst | 59 | 42 | 42 | 91 | 97 |
+| nominal | 83 | 38 | 37 | 37 | 37 |
+| cold | 111 | 46 | 46 | 50 | 54 |
+| heavy | 82 | 34 | 35 | 127 | 77 |
+| aged | 146 | 40 | 40 | 56 | 94 |
+| worst | 55 | 40 | 39 | 107 | 111 |
 
 Trained on the full simulated fleet, both models beat physics alone in every condition. Trained
 on nominal flights only, pure ML is worse than physics on heavy and worst-case flights. The
@@ -198,10 +217,9 @@ CI uses one small machine, so it shows that the Ray code works, not how it scale
 
 ## Status
 
-The synthetic pipeline (`check_core.py`) and the CMU pipeline functions (on synthetic cells) have
-been run end to end serially. `demo.py` and `demo_cmu.py` have been run against a stand-in for Ray
-and Optuna, which checks the control flow, results handling and plotting. They have **not yet been
-run on real Ray**, so there are no measured speedups here yet.
+CI runs `check_core.py`, `demo.py --smoke` and `demo_cmu.py --smoke` (on synthetic cells) on every
+push. The full `demo.py` has also been run on Ray, on one 4-CPU machine; see
+[Measured timings](#measured-timings). Nothing here has been run on a multi-node cluster yet.
 
 `demo_cmu.py` has **not yet been run on the real CMU files**, only on synthetic cells written in
 the column schema published in the paper. The loader infers three things that are worth checking
@@ -210,7 +228,7 @@ mission (the longest run above 2 A, which excludes charging and the C/5 referenc
 where landing starts (the final high-power run). Plot one cycle's `v`, `i`, and
 `landing_start` from `cmu_evtol.load_missions("VAH01.csv")` to confirm. The Ray calls follow
 the current Ray docs (`tune.report(dict)`, `ray.tune.RunConfig`, metric and mode on `OptunaSearch`
-for define-by-run spaces, `ray.util.joblib.register_ray`). Run `python demo.py --smoke` first.
+for define-by-run spaces, `ray.util.joblib.register_ray`).
 
 The synthetic physics is illustrative, not a validated battery model: parameters are plausible
 for a 6S, 10 Ah pack on a ~6 kg multirotor.
