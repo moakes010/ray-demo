@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-print(f"Single GitHub-hosted runner, {os.cpu_count()} CPUs. Serial times are extrapolated.\n")
+print(f"One GitHub-hosted machine, {os.cpu_count()} CPUs. Serial times are one-core estimates.\n")
 for path in sys.argv[1:]:
     with open(path) as f:
         result = json.load(f)
