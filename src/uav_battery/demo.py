@@ -9,18 +9,18 @@ Each stage uses the Ray pattern that fits its cost:
   4. Remaining-time models Ray Tune + OptunaSearch + ASHA, one worker process per trial
   5. Monte Carlo stress    tasks flying fresh missions per scenario
 
-    python demo.py                   # local Ray, all cores
-    python demo.py --smoke           # small, fast run to check the setup
-    python demo.py --address auto    # attach to a running cluster (e.g., KubeRay)
+    python -m uav_battery.demo                   # local Ray, all cores
+    python -m uav_battery.demo --smoke           # small, fast run to check the setup
+    python -m uav_battery.demo --address auto    # attach to a running cluster (e.g., KubeRay)
 
-Outputs: demo_results.png and demo_results.json in the current directory.
+Writes demo_results.png, demo_results.json and model.joblib (for uav_battery.serve) to the
+current directory.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import json
-import os
 import time
 import warnings
 
@@ -33,14 +33,12 @@ from ray.tune.search.optuna import OptunaSearch
 from sklearn.model_selection import GroupKFold
 from threadpoolctl import threadpool_limits
 
-import identify
-import missions
-import predict
-import tasks
-from battery import TRUE_PACK
-from raytools import banner, chunked, cluster_summary, search_in_place, wait_all
+from uav_battery import identify, missions, predict, tasks
+from uav_battery.battery import TRUE_PACK
+from uav_battery.model import EnduranceModel
+from uav_battery.plots import plot_fleet
+from uav_battery.raytools import banner, chunked, connect, search_in_place, wait_all
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
 
 
@@ -223,102 +221,6 @@ def example_trace(pack, models, seed=77_777):
 
 
 # ----------------------------------------------------------------------------
-# Plot
-# ----------------------------------------------------------------------------
-
-def plot(path, curves, timing, endurance, table, trace):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    ink, muted, grid = "#1a1a19", "#6b6a64", "#e4e3dc"
-    blue, orange, aqua, gray = "#2a78d6", "#eb6834", "#1baf7a", "#b9b8b0"
-    colors = {"physics": aqua, "ml": blue, "hybrid": orange}
-    plt.rcParams.update({
-        "font.size": 9, "axes.edgecolor": grid, "axes.labelcolor": muted,
-        "xtick.color": muted, "ytick.color": muted, "axes.titlesize": 10,
-        "axes.titleweight": "bold", "axes.titlecolor": ink, "axes.spines.top": False,
-        "axes.spines.right": False, "axes.grid": True, "grid.color": grid, "grid.linewidth": 0.6,
-    })
-    fig, ax = plt.subplots(2, 3, figsize=(15, 8.5))
-    fig.suptitle("UAV battery endurance on Ray", fontsize=13, fontweight="bold", color=ink,
-                 x=0.01, ha="left")
-
-    # A: fleet envelope
-    a = ax[0, 0]
-    names = list(endurance)
-    a.boxplot([endurance[n] for n in names], widths=0.5,
-              patch_artist=True, boxprops=dict(facecolor="#cde2fb", edgecolor=blue),
-              medianprops=dict(color=blue, linewidth=2), whiskerprops=dict(color=blue),
-              capprops=dict(color=blue), flierprops=dict(markeredgecolor=gray, markersize=3))
-    a.set_xticks(np.arange(1, len(names) + 1), names)
-    a.set_ylabel("flight time to cutoff (min)")
-    a.set_title("1. Simulated fleet: endurance by condition")
-
-    # B: Tune curves
-    a = ax[0, 1]
-    n_folds = max(len(c) for c in curves)
-    for mae in curves:
-        done = len(mae) == n_folds
-        a.plot(np.arange(1, len(mae) + 1), mae, color=blue if done else gray, marker="o", ms=3,
-               lw=1.2 if done else 0.8, alpha=0.9 if done else 0.6)
-    a.set_xticks(np.arange(1, n_folds + 1))
-    a.set_xlabel("cross-validation folds finished")
-    a.set_ylabel("mean abs error (s)")
-    a.set_title("4. Ray Tune: ASHA stops weak trials (gray)")
-
-    # C: speedups
-    a = ax[0, 2]
-    stages = [s for s, (serial, _) in timing.items() if serial is not None]
-    ypos = np.arange(len(stages))
-    serial_t = [timing[s][0] for s in stages]
-    ray_t = [timing[s][1] for s in stages]
-    a.barh(ypos + 0.2, serial_t, height=0.38, color=gray, label="serial (estimated)")
-    a.barh(ypos - 0.2, ray_t, height=0.38, color=blue, label="Ray")
-    for y0, s, r in zip(ypos, serial_t, ray_t):
-        a.text(max(s, r), y0, f"  {s / r:.1f}x", va="center", color=ink)
-    a.set_yticks(ypos, stages)
-    a.invert_yaxis()
-    a.set_xlim(0, max(serial_t + ray_t) * 1.25)
-    a.set_xlabel("wall-clock seconds")
-    a.set_title("Serial vs Ray, per stage")
-    a.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2)
-    a.grid(axis="y", visible=False)
-
-    # D and E: error by scenario
-    scen = list(table)
-    x = np.arange(len(scen))
-    for a, tag, title in [(ax[1, 0], "fleet", "5. Error, trained on the whole fleet"),
-                          (ax[1, 1], "nominal-only", "5. Error, trained on nominal flights only")]:
-        keys = [("physics", "physics"), (f"{tag}/ml", "ml"), (f"{tag}/hybrid", "hybrid")]
-        for j, (key, name) in enumerate(keys):
-            a.bar(x + (j - 1) * 0.27, [table[s][key] for s in scen], width=0.25,
-                  color=colors[name], label=name)
-        a.set_xticks(x, scen)
-        a.set_ylabel("mean abs error (s)")
-        a.set_title(title)
-        a.legend(frameon=False)
-        a.grid(axis="x", visible=False)
-    top = max(ax[1, 0].get_ylim()[1], ax[1, 1].get_ylim()[1])
-    ax[1, 0].set_ylim(0, top)
-    ax[1, 1].set_ylim(0, top)
-
-    # F: one flight
-    a = ax[1, 2]
-    a.plot(trace["t_min"], trace["true"], color=ink, lw=2, label="true")
-    for name in ["physics", "ml", "hybrid"]:
-        a.plot(trace["t_min"], trace[name], color=colors[name], lw=2, label=name)
-    a.set_xlabel("elapsed flight time (min)")
-    a.set_ylabel("predicted time remaining (min)")
-    a.set_title("One worst-case flight, fleet-trained models")
-    a.legend(frameon=False)
-
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
-
-# ----------------------------------------------------------------------------
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -344,12 +246,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    ctx = ray.init(address=args.address, runtime_env={
-        "working_dir": HERE, "excludes": ["*.png", "*.json", "*.csv", "__pycache__"]})
-    cluster = cluster_summary()
-    dashboard = getattr(ctx, "dashboard_url", None)
-    print(f"Ray {cluster['ray']}: {cluster['nodes']} node(s), {cluster['cpus']} CPUs"
-          + (f", dashboard http://{dashboard}" if dashboard else ""))
+    cluster = connect(args.address)
 
     timing = {}
     t_start = time.perf_counter()
@@ -366,8 +263,9 @@ def main():
         for s, minutes in chunk:
             by_scenario[s].append(minutes)
 
-    trace = example_trace(pack, model_sets["fleet"])
-    plot(os.path.join(os.getcwd(), "demo_results.png"), curves, timing, by_scenario, table, trace)
+    EnduranceModel.from_training(pack, model_sets["fleet"], X).save("model.joblib")
+    plot_fleet("demo_results.png", curves, timing, by_scenario, table,
+               example_trace(pack, model_sets["fleet"]))
 
     summary = {
         "cluster": cluster, "flights": args.flights,
@@ -375,9 +273,9 @@ def main():
         "timing_s": {k: {"serial_estimate": s, "ray": r} for k, (s, r) in timing.items()},
         "stress_mae_s": table, "total_s": total_s,
     }
-    with open(os.path.join(os.getcwd(), "demo_results.json"), "w") as f:
+    with open("demo_results.json", "w") as f:
         json.dump(summary, f, indent=2, default=str)
-    print(f"\nDone in {total_s:.0f} s. Wrote demo_results.png and demo_results.json")
+    print(f"\nDone in {total_s:.0f} s. Wrote demo_results.png, demo_results.json and model.joblib")
 
 
 if __name__ == "__main__":

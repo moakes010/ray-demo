@@ -17,7 +17,7 @@ import math
 import numpy as np
 from scipy.signal import lfilter
 
-from battery import PackParams, ocv_pack
+from uav_battery.battery import PackParams, ocv_pack
 
 
 def replay(pack: PackParams, current, temp_c: float, dt: float = 1.0, ocv=None,

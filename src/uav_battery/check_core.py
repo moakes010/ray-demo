@@ -4,16 +4,14 @@ Serial end-to-end check of the core pipeline: no Ray, no Optuna.
 Uses plain random search in place of Optuna and n_jobs=1 for sklearn.
 Useful as a quick sanity test and as the "before Ray" baseline.
 
-    python check_core.py            # ~1-2 minutes on a laptop
+    python -m uav_battery.check_core    # about 30 seconds on a laptop
 """
 import time
 
 import numpy as np
 
-import identify
-import missions
-import predict
-from battery import TRUE_PACK
+from uav_battery import identify, missions, predict
+from uav_battery.battery import TRUE_PACK
 
 
 def main(n_fleet=200, n_fit=40, n_trials=200, n_eval=20, seed=0):

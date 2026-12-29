@@ -53,6 +53,16 @@ def search_in_place(space, submit, data_refs, n_trials, batch=20, seed=0):
     return study
 
 
+def connect(address=None):
+    """Start a local Ray, or join a cluster whose nodes have this package installed."""
+    ctx = ray.init(address=address)
+    cluster = cluster_summary()
+    dashboard = getattr(ctx, "dashboard_url", None)
+    print(f"Ray {cluster['ray']}: {cluster['nodes']} node(s), {cluster['cpus']} CPUs"
+          + (f", dashboard http://{dashboard}" if dashboard else ""))
+    return cluster
+
+
 def cluster_summary():
     nodes = [n for n in ray.nodes() if n["Alive"]]
     return {"ray": ray.__version__, "nodes": len(nodes),

@@ -3,10 +3,8 @@ import pickle
 import numpy as np
 import pytest
 
-import identify
-import missions
-import predict
-from battery import TRUE_PACK, simulate_power
+from uav_battery import identify, missions, predict
+from uav_battery.battery import TRUE_PACK, simulate_power
 
 
 @pytest.fixture(scope="module")

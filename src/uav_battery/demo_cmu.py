@@ -12,9 +12,9 @@ Question: at the end of cruise, how low will the cell voltage sag during landing
                            a model that never saw that cell
   5. Report                error by test condition, degradation curves, timing
 
-    python demo_cmu.py --data path/to/eVTOL_dataset      # the real CSVs (VAH01.csv ...)
-    python cmu_synthetic.py --out synthetic_cmu          # or dry-run on synthetic cells
-    python demo_cmu.py --data synthetic_cmu --smoke
+    python -m uav_battery.demo_cmu --data path/to/eVTOL_dataset    # the real CSVs (VAH01.csv ...)
+    python -m uav_battery.cmu_synthetic --out synthetic_cmu        # or dry-run on synthetic cells
+    python -m uav_battery.demo_cmu --data synthetic_cmu --smoke
 
 Dataset: https://doi.org/10.1184/R1/14226830 (CC-BY-4.0)
 """
@@ -29,10 +29,10 @@ import numpy as np
 import pandas as pd
 import ray
 
-import cmu_evtol as cmu
-from raytools import banner, cluster_summary, search_in_place, wait_all
+from uav_battery import cmu
+from uav_battery.plots import plot_cmu
+from uav_battery.raytools import banner, connect, search_in_place, wait_all
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP_PENALTY_V = 1.0      # a config that cannot fit a cycle is charged this error for it
 
 
@@ -169,114 +169,6 @@ def report(df):
 
 
 # ----------------------------------------------------------------------------
-# Plot
-# ----------------------------------------------------------------------------
-
-FAMILY = {"baseline": "baseline", "cruise": "cruise length", "power": "discharge power",
-          "charge": "charging", "chamber": "temperature"}
-
-
-def family(group):
-    return next((v for k, v in FAMILY.items() if group.startswith(k)), "other")
-
-
-def plot(path, df, trial_mae, timing, table):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    ink, muted, grid = "#1a1a19", "#6b6a64", "#e4e3dc"
-    blue, orange, aqua, yellow, magenta, gray = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100",
-                                                 "#e87ba4", "#b9b8b0")
-    fam_color = {"baseline": ink, "cruise length": blue, "discharge power": orange,
-                 "charging": aqua, "temperature": yellow, "other": magenta}
-    model_color = {"physics": aqua, "ml": blue, "hybrid": orange}
-    plt.rcParams.update({
-        "font.size": 9, "axes.edgecolor": grid, "axes.labelcolor": muted, "xtick.color": muted,
-        "ytick.color": muted, "axes.titlesize": 10, "axes.titleweight": "bold",
-        "axes.titlecolor": ink, "axes.spines.top": False, "axes.spines.right": False,
-        "axes.grid": True, "grid.color": grid, "grid.linewidth": 0.6,
-    })
-    fig, ax = plt.subplots(2, 3, figsize=(15, 8.5))
-    fig.suptitle("CMU eVTOL battery dataset on Ray: predicting landing voltage",
-                 fontsize=13, fontweight="bold", color=ink, x=0.01, ha="left")
-
-    for a, col, label, title in [
-        (ax[0, 0], "v_min_landing", "minimum landing voltage (V)", "Landing margin shrinks with age"),
-        (ax[0, 1], "r0", "fitted R0 (ohm)", "Fitted ohmic resistance per cycle"),
-    ]:
-        seen = set()
-        for cell, g in df.sort_values("cycle").groupby("cell"):
-            fam = family(g["group"].iloc[0])
-            y = g[col].rolling(9, center=True, min_periods=1).median()
-            a.plot(g["cycle"], y, color=fam_color[fam], lw=1.2, alpha=0.85,
-                   label=None if fam in seen else fam)
-            seen.add(fam)
-        a.set_xlabel("cycle")
-        a.set_ylabel(label)
-        a.set_title(title)
-    ax[0, 0].legend(frameon=False, title="cell varies", fontsize=8, title_fontsize=8, loc="lower left")
-
-    a = ax[0, 2]
-    mae = np.array(trial_mae) * 1000
-    a.scatter(np.arange(1, len(mae) + 1), mae, s=12, color=gray, label="candidate", linewidths=0)
-    a.plot(np.arange(1, len(mae) + 1), np.minimum.accumulate(mae), color=blue, lw=1.8,
-           label="best so far")
-    a.set_yscale("log")
-    a.set_xlabel("candidates scored")
-    a.set_ylabel("physics landing-voltage MAE (mV)")
-    a.set_title("Optuna search over circuit fits")
-    a.legend(frameon=False)
-
-    a = ax[1, 0]
-    groups = list(table)
-    ypos = np.arange(len(groups))
-    for j, m in enumerate(["physics", "ml", "hybrid"]):
-        a.barh(ypos + (j - 1) * 0.27, [table[g][m] for g in groups], height=0.25,
-               color=model_color[m], label=m)
-    a.set_yticks(ypos, groups)
-    a.invert_yaxis()
-    a.set_xlabel("MAE on held-out cells (mV)")
-    a.set_title("Error by test condition")
-    a.legend(frameon=False, loc="lower right")
-    a.grid(axis="y", visible=False)
-
-    a = ax[1, 1]
-    y = df["v_min_landing"]
-    lo, hi = y.min() - 0.05, y.max() + 0.05
-    a.plot([lo, hi], [lo, hi], color=muted, lw=1, ls=":")
-    a.scatter(y, df["pred_physics"], s=6, color=aqua, alpha=0.35, label="physics", linewidths=0)
-    a.scatter(y, df["pred_hybrid"], s=6, color=orange, alpha=0.35, label="hybrid", linewidths=0)
-    a.set_xlim(lo, hi)
-    a.set_ylim(lo, hi)
-    a.set_xlabel("actual minimum landing voltage (V)")
-    a.set_ylabel("predicted (V)")
-    a.set_title("Held-out cells: predicted vs actual")
-    a.legend(frameon=False, markerscale=3)
-
-    a = ax[1, 2]
-    stages = [s for s, (serial, _) in timing.items() if serial is not None]
-    ypos = np.arange(len(stages))
-    serial_t = [timing[s][0] for s in stages]
-    ray_t = [timing[s][1] for s in stages]
-    a.barh(ypos + 0.2, serial_t, height=0.38, color=gray, label="serial (estimated)")
-    a.barh(ypos - 0.2, ray_t, height=0.38, color=blue, label="Ray")
-    for y0, s, r in zip(ypos, serial_t, ray_t):
-        a.text(max(s, r), y0, f"  {s / r:.1f}x", va="center", color=ink)
-    a.set_yticks(ypos, stages)
-    a.invert_yaxis()
-    a.set_xlim(0, max(serial_t + ray_t) * 1.25)
-    a.set_xlabel("wall-clock seconds")
-    a.set_title("Serial vs Ray, per stage")
-    a.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=2)
-    a.grid(axis="y", visible=False)
-
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-
-
-# ----------------------------------------------------------------------------
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__,
@@ -308,13 +200,7 @@ def main():
         raise SystemExit(f"no cell CSVs found in {data_dir}")
 
     # The data folder is read by path, so on a multi-node cluster it must be on shared storage.
-    ctx = ray.init(address=args.address,
-                   runtime_env={"working_dir": HERE,
-                                "excludes": ["*.png", "*.json", "__pycache__", "*.csv"]})
-    cluster = cluster_summary()
-    dashboard = getattr(ctx, "dashboard_url", None)
-    print(f"Ray {cluster['ray']}: {cluster['nodes']} node(s), {cluster['cpus']} CPUs"
-          + (f", dashboard http://{dashboard}" if dashboard else ""))
+    cluster = connect(args.address)
 
     timing = {}
     t_start = time.perf_counter()
@@ -324,9 +210,9 @@ def main():
     df = stage_models(df, args, timing)
     table = report(df)
 
-    plot(os.path.join(os.getcwd(), "cmu_results.png"), df, trial_mae, timing, table)
-    df.to_csv(os.path.join(os.getcwd(), "cmu_cycle_table.csv"), index=False)
-    with open(os.path.join(os.getcwd(), "cmu_results.json"), "w") as f:
+    plot_cmu("cmu_results.png", df, trial_mae, timing, table)
+    df.to_csv("cmu_cycle_table.csv", index=False)
+    with open("cmu_results.json", "w") as f:
         json.dump({"cluster": cluster, "cycles": len(df), "cycles_skipped": len(skipped),
                    "best_config": cfg, "physics_tune_mae_v": best_mae, "mae_mv_by_condition": table,
                    "timing_s": {k: {"serial_estimate": s, "ray": r} for k, (s, r) in timing.items()},

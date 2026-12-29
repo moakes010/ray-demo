@@ -15,28 +15,36 @@ import math
 
 import numpy as np
 
-from battery import PackParams, V_CUTOFF, ocv_pack
-from identify import replay
+from uav_battery.battery import PackParams, V_CUTOFF, ocv_pack
+from uav_battery.identify import replay
 
 FEATURES = [
     "v", "i", "p_mean", "p_60", "p_300", "soc_est", "elapsed_s",
     "temp_c", "r_apparent", "v_resid_60", "ah_used",
 ]
 MIN_FLIGHT_S = 150          # shorter logs are skipped for snapshots
+MIN_HISTORY_S = 60          # flight data needed before the first prediction
 HORIZON_S = 3600
 
 
 def physics_remaining_time(pack: PackParams, temp_c, soc, v1, v2, power_w, dt=1.0,
                            horizon_s=HORIZON_S):
-    """Vectorized closed-loop forward simulation at constant power; seconds to cutoff."""
-    q, r0, r1, tau1, r2, tau2 = pack.effective(temp_c)
+    """
+    Vectorized closed-loop forward simulation at constant power; seconds to cutoff.
+    `temp_c` is one temperature for every row, or one per row.
+    """
+    if np.ndim(temp_c):
+        q, r0, r1, _, r2, _ = np.array([pack.effective(t) for t in temp_c]).T
+        tau1, tau2 = pack.tau1, pack.tau2
+    else:
+        q, r0, r1, tau1, r2, tau2 = pack.effective(temp_c)
     soc = np.array(soc, dtype=float)
     v1 = np.array(v1, dtype=float)
     v2 = np.array(v2, dtype=float)
     p = np.array(power_w, dtype=float)
     a1 = math.exp(-dt / tau1)
     b1 = r1 * (1.0 - a1)
-    a2 = math.exp(-dt / tau2) if r2 > 0 else 0.0
+    a2 = math.exp(-dt / tau2) if pack.r2 > 0 else 0.0
     b2 = r2 * (1.0 - a2)
 
     t_cut = np.full(soc.shape, float(horizon_s))
@@ -63,25 +71,16 @@ def _trailing_mean(x, idx, window):
     return (c[idx] - c[lo]) / np.maximum(idx - lo, 1)
 
 
-def snapshots(pack: PackParams, log, n=16, rng=None, idx=None):
+def flight_features(pack: PackParams, v, i, temp_c, idx):
     """
-    Feature rows at snapshot times in one flight.
-    Returns X (n, len(FEATURES)), y (true seconds to cutoff), physics prediction, snapshot indices.
+    Model inputs at samples `idx` of one flight, using only data up to each sample.
+    Returns X and the state the physics forecast starts from: (soc, v1, v2, mean power).
+    Training and serving both go through here, so they can't drift apart.
     """
-    v = log["v"].astype(float)
-    i = log["i"].astype(float)
-    n_samples = len(v)
-    if idx is None:
-        if n_samples < MIN_FLIGHT_S:
-            return None
-        rng = rng if rng is not None else np.random.default_rng(log["seed"])
-        idx = np.sort(rng.integers(60, n_samples - 10, size=n))
-    idx = np.asarray(idx)
-
-    v_hat, soc, v1, v2 = replay(pack, i, log["temp_c"])
+    v, i, idx = np.asarray(v, dtype=float), np.asarray(i, dtype=float), np.asarray(idx)
+    v_hat, soc, v1, v2 = replay(pack, i, temp_c)
     p = v * i
     p_mean = _trailing_mean(p, idx, 10**9)
-    resid = v - v_hat
     soc_i = soc[idx]
     X = np.column_stack([
         v[idx],
@@ -91,15 +90,29 @@ def snapshots(pack: PackParams, log, n=16, rng=None, idx=None):
         _trailing_mean(p, idx, 300),
         soc_i,
         idx.astype(float),
-        np.full(len(idx), log["temp_c"]),
+        np.full(len(idx), temp_c),
         (ocv_pack(soc_i) - v[idx]) / np.maximum(i[idx], 1.0),
-        _trailing_mean(resid, idx, 60),
+        _trailing_mean(v - v_hat, idx, 60),
         np.cumsum(i)[idx] / 3600.0,
     ]).astype(np.float32)
+    return X, (soc_i, v1[idx], v2[idx], p_mean)
 
+
+def snapshots(pack: PackParams, log, n=16, rng=None, idx=None):
+    """
+    Feature rows at snapshot times in one flight.
+    Returns X (n, len(FEATURES)), y (true seconds to cutoff), physics prediction, snapshot indices.
+    """
+    n_samples = len(log["v"])
+    if idx is None:
+        if n_samples < MIN_FLIGHT_S:
+            return None
+        rng = rng if rng is not None else np.random.default_rng(log["seed"])
+        idx = np.sort(rng.integers(MIN_HISTORY_S, n_samples - 10, size=n))
+    idx = np.asarray(idx)
+    X, state = flight_features(pack, log["v"], log["i"], log["temp_c"], idx)
     y = log["cutoff_s"] - idx.astype(float)
-    phys = physics_remaining_time(pack, log["temp_c"], soc_i, v1[idx], v2[idx], p_mean)
-    return X, y, phys, idx
+    return X, y, physics_remaining_time(pack, log["temp_c"], *state), idx
 
 
 def build_dataset(pack: PackParams, logs, n=16, seed=0):

@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import lfilter
 
-from battery import PackParams, TRUE_PACK, simulate_power
+from uav_battery.battery import PackParams, TRUE_PACK, simulate_power
 
 # Operating conditions per scenario: (low, high) uniform ranges.
 SCENARIOS = {

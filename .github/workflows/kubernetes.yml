@@ -2,7 +2,7 @@ name: Kubernetes
 
 on:
   push:
-    paths: ["**.py", "k8s/**", "Dockerfile", "requirements.txt", ".github/workflows/kubernetes.yml"]
+    paths: ["src/**", "k8s/**", "Dockerfile", "pyproject.toml", ".github/workflows/kubernetes.yml"]
   workflow_dispatch:
 
 permissions:

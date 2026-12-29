@@ -11,7 +11,7 @@ metadata:
   labels:
     kueue.x-k8s.io/queue-name: battery-queue
 spec:
-  entrypoint: python /app/scaling.py --address auto --workers ${WORKERS} --flights ${FLIGHTS}
+  entrypoint: python -m uav_battery.scaling --address auto --workers ${WORKERS} --flights ${FLIGHTS}
   # Kueue needs the cluster to go away with the job, or its quota would never be released.
   shutdownAfterJobFinishes: true
   ttlSecondsAfterFinished: 0

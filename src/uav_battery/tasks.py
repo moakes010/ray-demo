@@ -10,9 +10,7 @@ from __future__ import annotations
 import numpy as np
 import ray
 
-import identify
-import missions
-import predict
+from uav_battery import identify, missions, predict
 
 
 def simulate(plan, substeps):

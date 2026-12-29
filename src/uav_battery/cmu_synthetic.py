@@ -6,20 +6,19 @@ its row of the paper's test matrix (cruise length, power, charge rate and
 voltage, chamber temperature), with resistance growth and capacity fade that
 depend on those conditions. The physics is illustrative, not fit to the paper.
 
-    python cmu_synthetic.py --out synthetic_cmu --cycles 150
+    python -m uav_battery.cmu_synthetic --out synthetic_cmu --cycles 150
 """
 from __future__ import annotations
 
 import argparse
 import os
+from functools import partial
 
 import numpy as np
 import pandas as pd
 
-from functools import partial
-
-from battery import PackParams, _ocv_pack_scalar, simulate_power
-from cmu_evtol import BASELINE_MISSION, CELL_CAPACITY_AH, CELL_GROUP, V_MIN
+from uav_battery.battery import PackParams, _ocv_pack_scalar, simulate_power
+from uav_battery.cmu import BASELINE_MISSION, CELL_CAPACITY_AH, CELL_GROUP, V_MIN
 
 
 CELL_OCV = partial(_ocv_pack_scalar, n_cells=1)        # single-cell open-circuit voltage

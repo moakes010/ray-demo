@@ -8,13 +8,9 @@ import pytest
 ray = pytest.importorskip("ray")
 from ray.cluster_utils import Cluster  # noqa: E402
 
-import identify  # noqa: E402
-import missions  # noqa: E402
-import scaling  # noqa: E402
-import tasks  # noqa: E402
-from raytools import chunked, search_in_place  # noqa: E402
+from uav_battery import identify, missions, scaling, tasks  # noqa: E402
+from uav_battery.raytools import chunked, search_in_place  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 pytestmark = pytest.mark.ray
 
 
@@ -24,7 +20,7 @@ def cluster():
     c = Cluster(initialize_head=True, head_node_args={"num_cpus": 0})
     c.workers = [c.add_node(num_cpus=2) for _ in range(2)]
     c.wait_for_nodes()
-    ray.init(address=c.address, runtime_env={"working_dir": ROOT, "excludes": ["*.csv", "*.png"]})
+    ray.init(address=c.address)
     yield c
     ray.shutdown()
     c.shutdown()

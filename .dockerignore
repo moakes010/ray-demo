@@ -1,3 +1,5 @@
 *
-!*.py
-!requirements.txt
+!pyproject.toml
+!README.md
+!src
+**/__pycache__

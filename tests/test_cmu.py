@@ -2,8 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import cmu_evtol as cmu
-import cmu_synthetic
+from uav_battery import cmu, cmu_synthetic
 
 
 @pytest.fixture(scope="module")

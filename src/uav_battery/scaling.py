@@ -5,25 +5,22 @@ Simulates a set of flights and builds features from them, the same tasks demo.py
 Every run with the same --flights must print the same checksum, however many nodes it
 used and whether or not any of them died on the way.
 
-    python scaling.py --flights 1500                               # local Ray
-    python scaling.py --address auto --workers 4 --flights 1500    # on a cluster
+    python -m uav_battery.scaling --flights 1500                               # local Ray
+    python -m uav_battery.scaling --address auto --workers 4 --flights 1500    # on a cluster
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 import time
 
 import ray
 
-import missions
-import tasks
-from battery import TRUE_PACK
-from raytools import chunked, cluster_summary, wait_all
+from uav_battery import missions, tasks
+from uav_battery.battery import TRUE_PACK
+from uav_battery.raytools import chunked, cluster_summary, connect, wait_all
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def run_workload(flights, chunk=25, snapshots=16, simulate=tasks.simulate_task, interfere=None):
@@ -79,8 +76,7 @@ def main():
     p.add_argument("--chunk", type=int, default=25)
     args = p.parse_args()
 
-    ray.init(address=args.address, runtime_env={
-        "working_dir": HERE, "excludes": ["*.png", "*.json", "*.csv", "__pycache__"]})
+    connect(args.address)
     wait_for_workers(args.workers)
     warm_up()
     cluster, nodes_at_start = cluster_summary(), alive_nodes()

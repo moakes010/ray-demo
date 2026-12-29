@@ -1,13 +1,17 @@
 __pycache__/
 *.pyc
+*.egg-info/
+build/
 .venv/
 .DS_Store
 ._*
 
 # Run outputs
+model.joblib
 demo_results.*
 cmu_results.*
 cmu_cycle_table.csv
+serve_results.json
 k8s_results.jsonl
 
 # Datasets (download or generate locally)

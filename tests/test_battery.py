@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from battery import N_CELLS, TRUE_PACK, V_CUTOFF, PackParams, ocv_pack, simulate_power
+from uav_battery.battery import N_CELLS, TRUE_PACK, V_CUTOFF, PackParams, ocv_pack, simulate_power
 
 
 def constant(power_w, seconds=7200):
