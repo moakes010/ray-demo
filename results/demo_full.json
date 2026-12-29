@@ -1,0 +1,94 @@
+{
+  "cluster": {
+    "ray": "2.61.0",
+    "nodes": 1,
+    "cpus": 4
+  },
+  "flights": 4000,
+  "best_config": {
+    "structure": "2rc",
+    "capacity_ah": 11.641919305591452,
+    "r0": 0.024714200426234047,
+    "r1": 0.009938553991747538,
+    "tau1": 29.6733800980149,
+    "r2": 0.027286579575335524,
+    "tau2": 780.6801788355973,
+    "temp_coeff": 0.008080372406067593,
+    "cold_capacity_loss": 0.011211820851305102
+  },
+  "fit_rmse_v": 0.24652709368851797,
+  "tuning": {
+    "trials": 30,
+    "stopped_early": 20,
+    "folds_run": 82,
+    "cv_mae_s": {
+      "ml": 40.32573852290116,
+      "hybrid": 40.692372101885006
+    }
+  },
+  "timing_s": {
+    "1. fleet sim": {
+      "serial_estimate": 34.65557760000138,
+      "ray": 10.619167689000008
+    },
+    "2. circuit fit": {
+      "serial_estimate": 78.05631360001826,
+      "ray": 33.09707273999999
+    },
+    "3. features": {
+      "serial_estimate": 68.02250191999974,
+      "ray": 31.58314216400001
+    },
+    "4. model tuning": {
+      "serial_estimate": 184.54486381144585,
+      "ray": 130.93404386900002
+    },
+    "5. stress test": {
+      "serial_estimate": 26.508223040000303,
+      "ray": 8.814477927999974
+    }
+  },
+  "stress_mae_s": {
+    "nominal": {
+      "y": 493.95000000000005,
+      "physics": 81.59362499999999,
+      "fleet/ml": 37.05953710197123,
+      "fleet/hybrid": 36.9080301735223,
+      "nominal-only/ml": 37.2734750870235,
+      "nominal-only/hybrid": 37.02016054955336
+    },
+    "cold": {
+      "y": 339.0,
+      "physics": 94.30837500000001,
+      "fleet/ml": 46.23903852471397,
+      "fleet/hybrid": 46.102120199017065,
+      "nominal-only/ml": 50.55889994354418,
+      "nominal-only/hybrid": 66.09760403420354
+    },
+    "heavy": {
+      "y": 283.75,
+      "physics": 70.77093750000002,
+      "fleet/ml": 34.42042253250234,
+      "fleet/hybrid": 35.41496206268188,
+      "nominal-only/ml": 132.12091971834238,
+      "nominal-only/hybrid": 70.18049506304439
+    },
+    "aged": {
+      "y": 402.0,
+      "physics": 182.99406249999996,
+      "fleet/ml": 39.95177625778978,
+      "fleet/hybrid": 40.484156728939496,
+      "nominal-only/ml": 57.28094564408033,
+      "nominal-only/hybrid": 91.34424552577163
+    },
+    "worst": {
+      "y": 158.25,
+      "physics": 62.41185897435897,
+      "fleet/ml": 39.42674582532437,
+      "fleet/hybrid": 38.54464650468633,
+      "nominal-only/ml": 112.29937474303686,
+      "nominal-only/hybrid": 121.28376431867103
+    }
+  },
+  "total_s": 218.85806649299997
+}
